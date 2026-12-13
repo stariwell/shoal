@@ -185,6 +185,23 @@ function writeProject(project: CloudProjectFull): boolean {
   return true;
 }
 
+function stripProjectPayload(proj: CloudProjectFull): CloudProjectMeta {
+  return {
+    id: proj.id,
+    name: proj.name,
+    ownerId: proj.ownerId,
+    ownerName: proj.ownerName,
+    collaborators: proj.collaborators,
+    width: proj.width,
+    height: proj.height,
+    layerCount: proj.layerCount,
+    thumbnail: proj.thumbnail,
+    createdAt: proj.createdAt,
+    updatedAt: proj.updatedAt,
+    version: proj.version,
+  };
+}
+
 function listProjectsForUser(userId: string): CloudProjectMeta[] {
   const files = fs.readdirSync(PROJECTS_DIR).filter((f) => f.endsWith('.json'));
   const result: CloudProjectMeta[] = [];
@@ -193,8 +210,7 @@ function listProjectsForUser(userId: string): CloudProjectMeta[] {
     const proj = readProject(id);
     if (!proj) continue;
     if (proj.ownerId === userId || proj.collaborators.includes(userId)) {
-      const { payload: _payload, ...meta } = proj;
-      result.push(meta);
+      result.push(stripProjectPayload(proj));
     }
   }
   return result.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
@@ -439,7 +455,7 @@ async function startServer() {
         version: existing.version + 1,
       };
       writeProject(updated);
-      const { payload: _p, ...meta } = updated;
+      const meta = stripProjectPayload(updated);
       logEvent('INFO', 'project.updated', { projectId: updated.id, userId: req.user!.uid, version: updated.version });
       res.json({ project: meta });
       return;
@@ -461,13 +477,14 @@ async function startServer() {
       version: 1,
     };
     writeProject(created);
-    const { payload: _p, ...meta } = created;
+    const meta = stripProjectPayload(created);
     logEvent('INFO', 'project.created', { projectId: created.id, userId: req.user!.uid });
     res.status(201).json({ project: meta });
   });
 
   app.get('/api/projects/:id', requireAuth, (req: AuthedRequest, res) => {
-    const project = readProject(req.params.id);
+    const projectId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const project = readProject(projectId);
     if (!project) {
       res.status(404).json({ error: 'Project not found.' });
       return;
@@ -480,7 +497,8 @@ async function startServer() {
   });
 
   app.delete('/api/projects/:id', requireAuth, (req: AuthedRequest, res) => {
-    const project = readProject(req.params.id);
+    const projectId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const project = readProject(projectId);
     if (!project) {
       res.status(404).json({ error: 'Project not found.' });
       return;

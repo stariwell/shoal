@@ -1,5 +1,6 @@
 import type { BlendMode, Layer, SerializedLayer, SerializedProject } from '../types/editor';
 import { createDefaultLayerEffects } from '../types/editor';
+import { applyAdjustmentToPixels } from './adjustments';
 import { renderVectorShapeToContext } from './vector';
 
 const BLEND_TO_CANVAS: Record<BlendMode, GlobalCompositeOperation> = {
@@ -21,6 +22,13 @@ const BLEND_TO_CANVAS: Record<BlendMode, GlobalCompositeOperation> = {
   luminosity: 'luminosity',
 };
 
+export interface DirtyRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 export function createOffscreenCanvas(width: number, height: number): HTMLCanvasElement {
   const c = document.createElement('canvas');
   c.width = Math.max(1, Math.round(width));
@@ -30,12 +38,13 @@ export function createOffscreenCanvas(width: number, height: number): HTMLCanvas
 
 export function cloneCanvas(src: HTMLCanvasElement): HTMLCanvasElement {
   const dst = createOffscreenCanvas(src.width, src.height);
-  const ctx = dst.getContext('2d');
+  const ctx = dst.getContext('2d', { willReadFrequently: true });
   if (ctx) ctx.drawImage(src, 0, 0);
   return dst;
 }
 
 export function generateLayerThumbnail(layer: Layer, docWidth: number, docHeight: number): string {
+  if (layer.type === 'adjustment' || layer.type === 'group') return '';
   const thumbW = 48;
   const thumbH = Math.max(24, Math.min(48, Math.round((docHeight / Math.max(1, docWidth)) * thumbW)));
   const c = createOffscreenCanvas(thumbW, thumbH);
@@ -55,6 +64,8 @@ export function generateLayerThumbnail(layer: Layer, docWidth: number, docHeight
 }
 
 export function drawSingleLayer(ctx: CanvasRenderingContext2D, layer: Layer): void {
+  if (layer.type === 'group' || layer.type === 'adjustment') return;
+
   ctx.save();
   ctx.translate(layer.x, layer.y);
 
@@ -107,8 +118,80 @@ export interface ChannelVisibility {
   b: boolean;
 }
 
+// Reusable pooled scratch canvases eliminate per-frame full-res GPU/DOM allocations
+let _pooledMaskCanvas: HTMLCanvasElement | null = null;
+let _pooledClipCanvas: HTMLCanvasElement | null = null;
+let _pooledAdjCanvas: HTMLCanvasElement | null = null;
+
+function getPooledCanvas(slot: 'mask' | 'clip' | 'adj', width: number, height: number): HTMLCanvasElement {
+  const existing =
+    slot === 'mask' ? _pooledMaskCanvas : slot === 'clip' ? _pooledClipCanvas : _pooledAdjCanvas;
+  if (existing) {
+    if (existing.width !== width || existing.height !== height) {
+      existing.width = width;
+      existing.height = height;
+    }
+    return existing;
+  }
+  const created = createOffscreenCanvas(width, height);
+  if (slot === 'mask') _pooledMaskCanvas = created;
+  else if (slot === 'clip') _pooledClipCanvas = created;
+  else _pooledAdjCanvas = created;
+  return created;
+}
+
+/**
+ * Resolves effective visibility & opacity walking up any ancestor Layer Groups.
+ */
+export function resolveEffectiveGroupState(
+  layer: Layer,
+  byId: Map<string, Layer>,
+): { visible: boolean; opacityMult: number } {
+  if (!layer.visible || layer.opacity <= 0) {
+    return { visible: false, opacityMult: 0 };
+  }
+  let opacityMult = 1;
+  let parentId = layer.parentId;
+  let guard = 0;
+  while (parentId && guard < 12) {
+    const group = byId.get(parentId);
+    if (!group) break;
+    if (!group.visible || group.opacity <= 0) {
+      return { visible: false, opacityMult: 0 };
+    }
+    opacityMult *= Math.max(0, Math.min(1, group.opacity / 100));
+    parentId = group.parentId;
+    guard++;
+  }
+  return { visible: true, opacityMult };
+}
+
+/**
+ * Clamps and normalizes an optional dirty rectangle to integer pixel bounds inside the document.
+ */
+export function clampDirtyRect(
+  rect: DirtyRect | undefined,
+  width: number,
+  height: number,
+): DirtyRect | null {
+  if (!rect) return null;
+  const x = Math.max(0, Math.floor(rect.x));
+  const y = Math.max(0, Math.floor(rect.y));
+  const right = Math.min(width, Math.ceil(rect.x + rect.width));
+  const bottom = Math.min(height, Math.ceil(rect.y + rect.height));
+  const w = right - x;
+  const h = bottom - y;
+  if (w <= 0 || h <= 0) return null;
+  if (x === 0 && y === 0 && w >= width && h >= height) return null;
+  return { x, y, width: w, height: h };
+}
+
 /**
  * Composites all visible layers bottom-to-top onto the destination canvas.
+ * Supports:
+ * - Raster, Vector, Text, Live Non-Destructive Adjustment Layers, and Layer Groups
+ * - Layer Masks, Clipping Masks, Blend Modes, Drop Shadows / Outer Glows
+ * - Optional scissored `dirtyRect` for ultra-fast partial brush compositing
  */
 export function compositeDocument(
   destCanvas: HTMLCanvasElement,
@@ -116,60 +199,141 @@ export function compositeDocument(
   width: number,
   height: number,
   channels: ChannelVisibility = { r: true, g: true, b: true },
+  dirtyRect?: DirtyRect,
 ): void {
-  if (destCanvas.width !== width || destCanvas.height !== height) {
+  const resized = destCanvas.width !== width || destCanvas.height !== height;
+  if (resized) {
     destCanvas.width = width;
     destCanvas.height = height;
   }
-  const ctx = destCanvas.getContext('2d');
+  const ctx = destCanvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) return;
-  ctx.clearRect(0, 0, width, height);
+
+  const byId = new Map<string, Layer>();
+  for (const l of layers) byId.set(l.id, l);
+
+  // Scissored dirty-rect fast path (skip if canvas just resized)
+  const region = resized ? null : clampDirtyRect(dirtyRect, width, height);
+  const rx = region ? region.x : 0;
+  const ry = region ? region.y : 0;
+  const rw = region ? region.width : width;
+  const rh = region ? region.height : height;
+
+  ctx.save();
+  if (region) {
+    ctx.beginPath();
+    ctx.rect(rx, ry, rw, rh);
+    ctx.clip();
+  }
+  ctx.clearRect(rx, ry, rw, rh);
 
   // Layers array is top-to-bottom (Photoshop UI order), so composite in reverse
   for (let i = layers.length - 1; i >= 0; i--) {
     const layer = layers[i];
-    if (!layer.visible || layer.opacity <= 0) continue;
+    if (layer.type === 'group') continue;
 
-    // Resolve Clipping Mask base layer (nearest non-clipped layer directly underneath)
+    const groupState = resolveEffectiveGroupState(layer, byId);
+    if (!groupState.visible) continue;
+
+    // Resolve Clipping Mask base layer (nearest non-clipped drawable layer directly underneath)
     let clipBase: Layer | null = null;
     if (layer.clippingMask) {
       for (let j = i + 1; j < layers.length; j++) {
-        if (!layers[j].clippingMask) {
+        if (!layers[j].clippingMask && layers[j].type !== 'group' && layers[j].type !== 'adjustment') {
           clipBase = layers[j];
           break;
         }
       }
-      if (clipBase && (!clipBase.visible || clipBase.opacity <= 0)) {
+      if (clipBase && !resolveEffectiveGroupState(clipBase, byId).visible) {
         continue;
       }
     }
 
+    const effectiveAlpha = Math.max(
+      0,
+      Math.min(1, (layer.opacity / 100) * (layer.fillOpacity / 100) * groupState.opacityMult),
+    );
+    if (effectiveAlpha <= 0) continue;
+
+    // LIVE NON-DESTRUCTIVE ADJUSTMENT LAYER
+    if (layer.type === 'adjustment' && layer.adjustment) {
+      const adjCanvas = getPooledCanvas('adj', width, height);
+      const aCtx = adjCanvas.getContext('2d', { willReadFrequently: true });
+      if (aCtx) {
+        aCtx.save();
+        aCtx.globalCompositeOperation = 'source-over';
+        aCtx.clearRect(rx, ry, rw, rh);
+        aCtx.drawImage(destCanvas, rx, ry, rw, rh, rx, ry, rw, rh);
+        const img = aCtx.getImageData(rx, ry, rw, rh);
+        applyAdjustmentToPixels(img.data, layer.adjustment);
+        aCtx.putImageData(img, rx, ry);
+
+        if (layer.maskEnabled && layer.maskCanvas) {
+          aCtx.globalCompositeOperation = 'destination-in';
+          aCtx.drawImage(layer.maskCanvas, 0, 0, width, height);
+        }
+        if (clipBase) {
+          const baseMask = getPooledCanvas('clip', width, height);
+          const bCtx = baseMask.getContext('2d');
+          if (bCtx) {
+            bCtx.save();
+            bCtx.globalCompositeOperation = 'source-over';
+            bCtx.clearRect(rx, ry, rw, rh);
+            drawSingleLayer(bCtx, clipBase);
+            if (clipBase.maskEnabled && clipBase.maskCanvas) {
+              bCtx.globalCompositeOperation = 'destination-in';
+              bCtx.drawImage(clipBase.maskCanvas, 0, 0, width, height);
+            }
+            bCtx.restore();
+            aCtx.globalCompositeOperation = 'destination-in';
+            aCtx.drawImage(baseMask, rx, ry, rw, rh, rx, ry, rw, rh);
+          }
+        }
+        aCtx.restore();
+
+        ctx.save();
+        ctx.globalAlpha = effectiveAlpha;
+        ctx.globalCompositeOperation = BLEND_TO_CANVAS[layer.blendMode] || 'source-over';
+        ctx.drawImage(adjCanvas, rx, ry, rw, rh, rx, ry, rw, rh);
+        ctx.restore();
+      }
+      continue;
+    }
+
     ctx.save();
-    ctx.globalAlpha = Math.max(0, Math.min(1, (layer.opacity / 100) * (layer.fillOpacity / 100)));
+    ctx.globalAlpha = effectiveAlpha;
     ctx.globalCompositeOperation = BLEND_TO_CANVAS[layer.blendMode] || 'source-over';
     if ((layer.maskEnabled && layer.maskCanvas) || clipBase) {
-      const temp = createOffscreenCanvas(width, height);
+      const temp = getPooledCanvas('mask', width, height);
       const tCtx = temp.getContext('2d');
       if (tCtx) {
+        tCtx.save();
+        tCtx.globalCompositeOperation = 'source-over';
+        tCtx.clearRect(rx, ry, rw, rh);
         drawSingleLayer(tCtx, layer);
         if (layer.maskEnabled && layer.maskCanvas) {
           tCtx.globalCompositeOperation = 'destination-in';
           tCtx.drawImage(layer.maskCanvas, 0, 0, width, height);
         }
         if (clipBase) {
-          const baseMask = createOffscreenCanvas(width, height);
+          const baseMask = getPooledCanvas('clip', width, height);
           const bCtx = baseMask.getContext('2d');
           if (bCtx) {
+            bCtx.save();
+            bCtx.globalCompositeOperation = 'source-over';
+            bCtx.clearRect(rx, ry, rw, rh);
             drawSingleLayer(bCtx, clipBase);
             if (clipBase.maskEnabled && clipBase.maskCanvas) {
               bCtx.globalCompositeOperation = 'destination-in';
               bCtx.drawImage(clipBase.maskCanvas, 0, 0, width, height);
             }
+            bCtx.restore();
             tCtx.globalCompositeOperation = 'destination-in';
-            tCtx.drawImage(baseMask, 0, 0);
+            tCtx.drawImage(baseMask, rx, ry, rw, rh, rx, ry, rw, rh);
           }
         }
-        ctx.drawImage(temp, 0, 0);
+        tCtx.restore();
+        ctx.drawImage(temp, rx, ry, rw, rh, rx, ry, rw, rh);
       }
     } else {
       drawSingleLayer(ctx, layer);
@@ -177,16 +341,18 @@ export function compositeDocument(
     ctx.restore();
   }
 
+  ctx.restore();
+
   // Apply channel isolation if user disabled R, G, or B in Channels panel
   if (!channels.r || !channels.g || !channels.b) {
-    const img = ctx.getImageData(0, 0, width, height);
+    const img = ctx.getImageData(rx, ry, rw, rh);
     const d = img.data;
     for (let i = 0; i < d.length; i += 4) {
       if (!channels.r) d[i] = 0;
       if (!channels.g) d[i + 1] = 0;
       if (!channels.b) d[i + 2] = 0;
     }
-    ctx.putImageData(img, 0, 0);
+    ctx.putImageData(img, rx, ry);
   }
 }
 
@@ -199,6 +365,8 @@ export function serializeLayers(layers: Layer[]): SerializedLayer[] {
     locked: l.locked,
     alphaLock: Boolean(l.alphaLock),
     clippingMask: Boolean(l.clippingMask),
+    parentId: l.parentId,
+    expanded: l.expanded,
     opacity: l.opacity,
     fillOpacity: l.fillOpacity,
     blendMode: l.blendMode,
@@ -211,6 +379,7 @@ export function serializeLayers(layers: Layer[]): SerializedLayer[] {
     maskDataUrl: l.maskCanvas ? l.maskCanvas.toDataURL('image/png') : undefined,
     vectorShapes: l.vectorShapes ? JSON.parse(JSON.stringify(l.vectorShapes)) : undefined,
     textData: l.textData ? { ...l.textData } : undefined,
+    adjustment: l.adjustment ? { ...l.adjustment } : undefined,
     effects: JSON.parse(JSON.stringify(l.effects || createDefaultLayerEffects())),
   }));
 }
@@ -256,6 +425,8 @@ export async function deserializeLayers(
       locked: s.locked,
       alphaLock: Boolean(s.alphaLock),
       clippingMask: Boolean(s.clippingMask),
+      parentId: s.parentId,
+      expanded: s.expanded,
       opacity: s.opacity,
       fillOpacity: s.fillOpacity ?? 100,
       blendMode: s.blendMode || 'normal',
@@ -268,6 +439,7 @@ export async function deserializeLayers(
       maskCanvas,
       vectorShapes: s.vectorShapes ? JSON.parse(JSON.stringify(s.vectorShapes)) : undefined,
       textData: s.textData ? { ...s.textData } : undefined,
+      adjustment: s.adjustment ? { ...s.adjustment } : undefined,
       effects: s.effects ? JSON.parse(JSON.stringify(s.effects)) : createDefaultLayerEffects(),
     };
     layer.thumbnail = generateLayerThumbnail(layer, docWidth, docHeight);

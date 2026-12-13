@@ -7,6 +7,7 @@ import {
   Eye,
   EyeOff,
   Maximize2,
+  Paintbrush,
   Pen,
   RotateCcw,
   Sparkles,
@@ -21,7 +22,8 @@ import type {
   ToolId,
   TracingReferenceState,
 } from '../types/editor';
-import { BRUSH_PRESETS } from '../engine/brush';
+import { BRUSH_PRESETS, createDefaultBrushSettings } from '../engine/brush';
+import type { BrushPreset } from '../engine/brush';
 import { GRADIENT_PRESETS } from '../engine/color';
 import type { TabletSettings } from '../engine/tablet';
 import { getTranslations } from '../i18n/translations';
@@ -47,7 +49,9 @@ interface OptionsBarProps {
   locale: LocaleCode;
   activeTool: ToolId;
   brush: BrushSettings;
+  customBrushes?: BrushPreset[];
   onChangeBrush: (patch: Partial<BrushSettings>) => void;
+  onOpenBrushStudio?: () => void;
   tabletSettings: TabletSettings;
   onChangeTabletSettings: (patch: Partial<TabletSettings>) => void;
   liveStylusInfo: { active: boolean; pressure: number; tiltX: number; tiltY: number; pointerType: string };
@@ -102,7 +106,9 @@ export const OptionsBar: React.FC<OptionsBarProps> = ({
   locale,
   activeTool,
   brush,
+  customBrushes = [],
   onChangeBrush,
+  onOpenBrushStudio,
   tabletSettings,
   onChangeTabletSettings,
   liveStylusInfo,
@@ -247,23 +253,48 @@ export const OptionsBar: React.FC<OptionsBarProps> = ({
       {isBrushLike && (
         <>
           <label className="flex items-center gap-1 whitespace-nowrap shrink-0">
-            <span className="text-[var(--ps-text-muted)]">Tip</span>
+            <span className="text-[var(--ps-text-muted)]">Brush</span>
             <select
               aria-label="Brush preset"
-              value={BRUSH_PRESETS.find((p) => p.settings.tipShape === brush.tipShape)?.id || 'soft-round'}
+              value={brush.presetId || BRUSH_PRESETS.find((p) => p.settings.tipShape === brush.tipShape)?.id || 'soft-round'}
               onChange={(e) => {
-                const preset = BRUSH_PRESETS.find((p) => p.id === e.target.value);
-                if (preset) onChangeBrush(preset.settings);
+                const all = [...customBrushes, ...BRUSH_PRESETS];
+                const preset = all.find((p) => p.id === e.target.value);
+                if (preset) onChangeBrush(createDefaultBrushSettings({ ...preset.settings, presetId: preset.id }));
               }}
-              className="bg-[var(--ps-bg-control)] border border-[var(--ps-border-subtle)] rounded px-1.5 py-0.5 text-[11px] text-[var(--ps-text)]"
+              className="bg-[var(--ps-bg-control)] border border-[var(--ps-border-subtle)] rounded px-1.5 py-0.5 text-[11px] text-[var(--ps-text)] max-w-[148px]"
             >
-              {BRUSH_PRESETS.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
+              {customBrushes.length > 0 && (
+                <optgroup label="Custom Brushes">
+                  {customBrushes.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              {(['Inking', 'Sketch', 'Oil & Wet', 'Watercolor', 'FX & Texture'] as const).map((cat) => (
+                <optgroup key={cat} label={cat}>
+                  {BRUSH_PRESETS.filter((p) => p.category === cat).map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </optgroup>
               ))}
             </select>
           </label>
+
+          {onOpenBrushStudio && (
+            <button
+              type="button"
+              onClick={onOpenBrushStudio}
+              title="Open Brush Studio & Creator Engine (F5)"
+              className="flex items-center gap-1 px-2 py-0.5 rounded bg-[var(--ps-bg-control)] hover:bg-[var(--ps-accent)] hover:text-white text-[10.5px] font-medium whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Paintbrush className="w-3 h-3" /> Studio
+            </button>
+          )}
 
           <label className="flex items-center gap-1 whitespace-nowrap shrink-0">
             <span className="text-[var(--ps-text-muted)]">{t.common.size}</span>

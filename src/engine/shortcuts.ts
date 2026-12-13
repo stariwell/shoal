@@ -59,6 +59,7 @@ export const DEFAULT_SHORTCUTS: ShortcutBinding[] = [
 
   // File, Layers, Artist QoL & View
   { action: 'ui:command-palette', label: 'Command Palette (Quick Search)', category: 'view', key: 'k', ctrl: true },
+  { action: 'ui:brush-studio', label: 'Brush Studio & Creator Engine', category: 'view', key: 'f5' },
   { action: 'file:new', label: 'New Document', category: 'file', key: 'n', ctrl: true },
   { action: 'file:open', label: 'Open Image / PSD / Shoal', category: 'file', key: 'o', ctrl: true },
   { action: 'file:save', label: 'Save Project', category: 'file', key: 's', ctrl: true },

@@ -74,21 +74,72 @@ export type BlendMode =
   | 'color'
   | 'luminosity';
 
-export type BrushTipShape = 'round' | 'soft' | 'calligraphy' | 'chalk' | 'airbrush' | 'splatter';
+export type BrushTipShape =
+  | 'round'
+  | 'soft'
+  | 'calligraphy'
+  | 'chalk'
+  | 'airbrush'
+  | 'splatter'
+  | 'bristle'
+  | 'rake'
+  | 'charcoal'
+  | 'oil'
+  | 'watercolor'
+  | 'custom';
+
+export type BrushTextureId =
+  | 'none'
+  | 'canvas'
+  | 'watercolor-paper'
+  | 'rough-grain'
+  | 'linen'
+  | 'halftone'
+  | 'noise';
 
 export interface BrushSettings {
+  presetId?: string;
   size: number;
   hardness: number; // 0-100
   opacity: number; // 1-100
   flow: number; // 1-100
-  spacing: number; // 5-200 (%)
-  smoothing: number; // 0-100 (%)
+  spacing: number; // 3-200 (%)
+  smoothing: number; // 0-95 (%)
+  pullString?: boolean; // Lazy-Nezumi pulled-string inking stabilizer
   angle: number; // 0-360
+  angleFollowsStroke?: boolean; // Auto-align brush tip along stroke direction
+  angleJitter?: number; // 0-100 (%)
   roundness: number; // 10-100 (%)
-  scatter: number; // 0-100
-  sizeJitter: number; // 0-100
-  opacityJitter: number; // 0-100
+  roundnessJitter?: number; // 0-100 (%)
+  scatter: number; // 0-200 (%)
+  scatterCount?: number; // 1-8 dabs per step
+  sizeJitter: number; // 0-100 (%)
+  opacityJitter: number; // 0-100 (%)
+  taperStart?: number; // 0-100 (%)
+  taperEnd?: number; // 0-100 (%)
+  // Bristle & Custom Tip
   tipShape: BrushTipShape;
+  bristleCount?: number; // 4-32 filaments
+  customTipDataUrl?: string;
+  // Paper Grain Texture
+  textureId?: BrushTextureId;
+  textureScale?: number; // 25-300 (%)
+  textureDepth?: number; // 0-100 (%)
+  // Color Dynamics
+  hueJitter?: number; // 0-100 (%)
+  saturationJitter?: number; // 0-100 (%)
+  brightnessJitter?: number; // 0-100 (%)
+  fgBgMix?: number; // 0-100 (%)
+  // Wet Paint & Mixing
+  wetness?: number; // 0-100 (%) — canvas pigment pickup & carry
+  paintLoad?: number; // 0-100 (%) — foreground replenishment
+  wetEdges?: boolean; // Watercolor edge darkening halo
+  // Dual Brush & Pressure Response
+  dualBrushEnabled?: boolean;
+  dualBrushTip?: BrushTipShape;
+  dualBrushScale?: number; // 30-200 (%)
+  dualBrushScatter?: number; // 0-100 (%)
+  pressureGamma?: number; // 0.35-2.8 custom pressure response curve gamma
 }
 
 export interface VectorAnchor {
@@ -153,7 +204,38 @@ export interface LayerEffects {
   };
 }
 
-export type LayerType = 'raster' | 'vector' | 'text';
+export type AdjustmentKind =
+  | 'brightness-contrast'
+  | 'hue-saturation'
+  | 'exposure'
+  | 'color-balance'
+  | 'vibrance'
+  | 'photo-filter'
+  | 'black-and-white'
+  | 'invert'
+  | 'posterize'
+  | 'threshold';
+
+export interface AdjustmentLayerData {
+  kind: AdjustmentKind;
+  brightness?: number; // -100..100
+  contrast?: number; // -100..100
+  hue?: number; // -180..180
+  saturation?: number; // -100..100
+  lightness?: number; // -100..100
+  exposure?: number; // -3..3 EV
+  gamma?: number; // 0.2..3.0
+  redShift?: number; // -100..100
+  greenShift?: number; // -100..100
+  blueShift?: number; // -100..100
+  vibrance?: number; // -100..100
+  filterColor?: string; // hex color for photo filter
+  filterDensity?: number; // 0..100 (%)
+  levels?: number; // 2..32 for posterize
+  threshold?: number; // 0..255 for threshold
+}
+
+export type LayerType = 'raster' | 'vector' | 'text' | 'adjustment' | 'group';
 
 export interface Layer {
   id: string;
@@ -163,6 +245,8 @@ export interface Layer {
   locked: boolean;
   alphaLock?: boolean;
   clippingMask?: boolean;
+  parentId?: string;
+  expanded?: boolean;
   opacity: number; // 0-100
   fillOpacity: number; // 0-100
   blendMode: BlendMode;
@@ -176,6 +260,7 @@ export interface Layer {
   maskCanvas?: HTMLCanvasElement;
   vectorShapes?: VectorShape[];
   textData?: TextLayerData;
+  adjustment?: AdjustmentLayerData;
   effects: LayerEffects;
   thumbnail?: string;
 }
@@ -207,6 +292,8 @@ export interface SerializedLayer {
   locked: boolean;
   alphaLock?: boolean;
   clippingMask?: boolean;
+  parentId?: string;
+  expanded?: boolean;
   opacity: number;
   fillOpacity: number;
   blendMode: BlendMode;
@@ -219,6 +306,7 @@ export interface SerializedLayer {
   maskDataUrl?: string;
   vectorShapes?: VectorShape[];
   textData?: TextLayerData;
+  adjustment?: AdjustmentLayerData;
   effects: LayerEffects;
 }
 

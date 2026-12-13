@@ -51,7 +51,7 @@ test('BMP encode and decode round-trips RGBA pixels losslessly', () => {
   assert.equal(encoded[0], 0x42);
   assert.equal(encoded[1], 0x4d);
 
-  const decoded = decodeBmp(encoded.buffer.slice(encoded.byteOffset, encoded.byteOffset + encoded.byteLength));
+  const decoded = decodeBmp(encoded.buffer.slice(encoded.byteOffset, encoded.byteOffset + encoded.byteLength) as ArrayBuffer);
   assert.ok(decoded, 'decodeBmp returned null');
   assert.equal(decoded.width, width);
   assert.equal(decoded.height, height);
@@ -65,7 +65,7 @@ test('TGA encode and decode round-trips 32-bit RGBA pixels losslessly', () => {
   const encoded = encodeTga(pixels, width, height);
   assert.equal(encoded[2], 2);
 
-  const decoded = decodeTga(encoded.buffer.slice(encoded.byteOffset, encoded.byteOffset + encoded.byteLength));
+  const decoded = decodeTga(encoded.buffer.slice(encoded.byteOffset, encoded.byteOffset + encoded.byteLength) as ArrayBuffer);
   assert.ok(decoded, 'decodeTga returned null');
   assert.equal(decoded.width, width);
   assert.equal(decoded.height, height);
@@ -80,7 +80,7 @@ test('TIFF encode and decode round-trips 32-bit uncompressed RGBA pixels lossles
   assert.equal(encoded[0], 0x49);
   assert.equal(encoded[1], 0x49);
 
-  const decoded = decodeTiff(encoded.buffer.slice(encoded.byteOffset, encoded.byteOffset + encoded.byteLength));
+  const decoded = decodeTiff(encoded.buffer.slice(encoded.byteOffset, encoded.byteOffset + encoded.byteLength) as ArrayBuffer);
   assert.ok(decoded, 'decodeTiff returned null');
   assert.equal(decoded.width, width);
   assert.equal(decoded.height, height);
@@ -169,15 +169,19 @@ test('SHOAL archive serialization round-trips project metadata and rejects inval
         alphaLock: true,
         clippingMask: false,
         opacity: 100,
+        fillOpacity: 100,
         blendMode: 'normal',
         x: 0,
         y: 0,
+        width: 1280,
+        height: 720,
+        dataUrl: '',
+        maskEnabled: false,
         effects: {
           dropShadow: { enabled: false, color: '#000000', blur: 8, offsetX: 4, offsetY: 4, opacity: 50 },
-          stroke: { enabled: false, color: '#ffffff', size: 2, opacity: 100 },
+          stroke: { enabled: false, color: '#ffffff', width: 2 },
           outerGlow: { enabled: false, color: '#31a8ff', blur: 12, opacity: 65 },
         },
-        imageDataUrl: '',
       },
     ],
   };

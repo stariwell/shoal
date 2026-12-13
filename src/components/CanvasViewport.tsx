@@ -8,6 +8,7 @@ import {
   Grid,
   Minus,
   Move,
+  Paintbrush,
   Plus,
   RotateCcw,
   RotateCw,
@@ -29,10 +30,10 @@ import type {
   VectorAnchor,
   VectorShape,
 } from '../types/editor';
-import type { ChannelVisibility } from '../engine/compositor';
+import type { ChannelVisibility, DirtyRect } from '../engine/compositor';
 import { compositeDocument } from '../engine/compositor';
-import { drawBrushDab, drawBrushSegment } from '../engine/brush';
-import type { BrushMode } from '../engine/brush';
+import { applyPressureGamma, computePulledStringPoint, drawBrushDab, drawBrushSegment } from '../engine/brush';
+import type { BrushMode, WetMixReservoir } from '../engine/brush';
 import { hexToRgb, rgbToHex, GRADIENT_PRESETS } from '../engine/color';
 import { floodFillPixels, hitTestVectorShape } from '../engine/vector';
 import { generateVectorInkSplat } from '../engine/vectorTrace';
@@ -91,6 +92,7 @@ interface CanvasViewportProps {
   onToggleAlphaLock: () => void;
   onOpenCameraRaw: () => void;
   onOpenCurves: () => void;
+  onOpenBrushStudio?: () => void;
   onContentAwareFill: () => void;
   onFreeTransform: () => void;
   onOpenVectorTrace: () => void;
@@ -166,7 +168,7 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
   sampleAllLayers,
   editingMask,
   shapeOpts,
-  textOpts,
+  textOpts: _textOpts,
   tolerance,
   gradientPresetId,
   gradientRadial,
@@ -200,6 +202,7 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
   onToggleAlphaLock,
   onOpenCameraRaw,
   onOpenCurves,
+  onOpenBrushStudio,
   onContentAwareFill,
   onFreeTransform,
   onOpenVectorTrace,
@@ -249,6 +252,9 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
   const cloneSourceRef = useRef<{ x: number; y: number } | null>(null);
   const lassoPointsRef = useRef<Array<{ x: number; y: number }>>([]);
   const strokePointsRef = useRef<Array<{ x: number; y: number }>>([]);
+  const wetReservoirRef = useRef<WetMixReservoir>({ r: 0, g: 0, b: 0, initialized: false });
+  const rafCompositeRef = useRef<number | null>(null);
+  const pendingDirtyRectRef = useRef<DirtyRect | null>(null);
   const previewShapeRef = useRef<VectorShape | null>(null);
   const dragAnchorRef = useRef<{
     layerId: string;
@@ -291,11 +297,54 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
     }
   }, [activeTool, polyLassoPts.length]);
 
-  // Re-composite document
+  // Re-composite full document on structural / layer changes
   useEffect(() => {
     if (!displayCanvasRef.current) return;
+    pendingDirtyRectRef.current = null;
     compositeDocument(displayCanvasRef.current, layers, docWidth, docHeight, channels);
   }, [layers, docWidth, docHeight, channels, compositeTrigger]);
+
+  // Expand pending dirty rect in document space for scissored partial re-compositing
+  const expandDirtyRect = (docX: number, docY: number, radius: number) => {
+    const pad = Math.ceil(radius + 8);
+    const x1 = Math.max(0, Math.floor(docX - pad));
+    const y1 = Math.max(0, Math.floor(docY - pad));
+    const x2 = Math.min(docWidth, Math.ceil(docX + pad));
+    const y2 = Math.min(docHeight, Math.ceil(docY + pad));
+    if (x2 <= x1 || y2 <= y1) return;
+    const prev = pendingDirtyRectRef.current;
+    if (!prev) {
+      pendingDirtyRectRef.current = { x: x1, y: y1, width: x2 - x1, height: y2 - y1 };
+    } else {
+      const nx1 = Math.min(prev.x, x1);
+      const ny1 = Math.min(prev.y, y1);
+      const nx2 = Math.max(prev.x + prev.width, x2);
+      const ny2 = Math.max(prev.y + prev.height, y2);
+      pendingDirtyRectRef.current = { x: nx1, y: ny1, width: nx2 - nx1, height: ny2 - ny1 };
+    }
+  };
+
+  // Coalesce high-frequency pointer painting composites onto display refresh rate (60/120Hz rAF)
+  // Uses scissored dirty-rect partial compositing when available for ultra-low latency on large canvases.
+  const scheduleComposite = () => {
+    if (rafCompositeRef.current !== null) return;
+    rafCompositeRef.current = window.requestAnimationFrame(() => {
+      rafCompositeRef.current = null;
+      if (displayCanvasRef.current) {
+        const dirty = pendingDirtyRectRef.current || undefined;
+        pendingDirtyRectRef.current = null;
+        compositeDocument(displayCanvasRef.current, layers, docWidth, docHeight, channels, dirty);
+      }
+    });
+  };
+
+  useEffect(() => {
+    return () => {
+      if (rafCompositeRef.current !== null) {
+        window.cancelAnimationFrame(rafCompositeRef.current);
+      }
+    };
+  }, []);
 
   // Spacebar pan + Enter to close polygonal lasso
   useEffect(() => {
@@ -1115,17 +1164,24 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
       return;
     }
     if (!editingMask && activeLayer.type !== 'raster') {
-      onNotify('Select a Raster layer or Rasterize this layer to paint');
+      if (activeLayer.type === 'adjustment') {
+        onNotify('Adjustment layers are live & non-destructive — tweak sliders in Properties or add a Mask to paint');
+      } else if (activeLayer.type === 'group') {
+        onNotify('Select a Raster layer inside the folder to paint');
+      } else {
+        onNotify('Select a Raster layer or Rasterize this layer to paint');
+      }
       return;
     }
 
     const targetCanvas = editingMask && activeLayer.maskCanvas ? activeLayer.maskCanvas : activeLayer.canvas;
+    const rawPressure = e.pointerType === 'pen' ? applyPressureGamma(e.pressure, brush.pressureGamma ?? 1) : e.pressure;
     const dyn = computeStylusDynamics(
       brush,
       {
         x: pt.x,
         y: pt.y,
-        pressure: e.pressure,
+        pressure: rawPressure,
         tiltX: e.tiltX,
         tiltY: e.tiltY,
         twist: (e.nativeEvent as PointerEvent).twist || 0,
@@ -1146,6 +1202,7 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
     }
 
     isDrawingRef.current = true;
+    wetReservoirRef.current = { r: 0, g: 0, b: 0, initialized: false };
     const localPt = { x: pt.x - activeLayer.x, y: pt.y - activeLayer.y };
     lastPtRef.current = localPt;
     lastPressureRef.current = dyn.normalizedPressure;
@@ -1197,7 +1254,13 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
           const symFrom = getSymmetryTransforms(lastCommittedStrokeEndRef.current, docWidth, docHeight, symmetry);
           const symTo = getSymmetryTransforms(localPt, docWidth, docHeight, symmetry);
           for (let k = 0; k < symFrom.length; k++) {
-            drawBrushSegment(ctx, symFrom[k], symTo[k], paintColor, effectiveBrush, mode, 1, 1, displayCanvasRef.current);
+            drawBrushSegment(ctx, symFrom[k], symTo[k], paintColor, effectiveBrush, mode, 1, 1, displayCanvasRef.current, {
+              bgColor,
+              alphaLock: useAlphaLock,
+              reservoir: wetReservoirRef.current,
+              progressStart: 0,
+              progressEnd: 1,
+            });
           }
         } else {
           const symPts = getSymmetryTransforms(localPt, docWidth, docHeight, symmetry);
@@ -1206,16 +1269,30 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
               x: sp.x,
               y: sp.y,
               color: paintColor,
+              bgColor,
               brush: effectiveBrush,
               mode,
               pressure: 1,
+              alphaLock: useAlphaLock,
+              reservoir: wetReservoirRef.current,
               sampleCanvas: displayCanvasRef.current,
             });
           }
         }
       }
       ctx.restore();
-      if (displayCanvasRef.current) compositeDocument(displayCanvasRef.current, layers, docWidth, docHeight, channels);
+      const dirtyRadius =
+        effectiveBrush.size * (1 + (effectiveBrush.scatter / 100) * 1.4 + (effectiveBrush.sizeJitter / 100) * 0.5) * 0.75 +
+        (activeLayer.effects?.dropShadow?.enabled ? activeLayer.effects.dropShadow.blur + 16 : 0);
+      for (const sp of getSymmetryTransforms(localPt, docWidth, docHeight, symmetry)) {
+        expandDirtyRect(sp.x + activeLayer.x, sp.y + activeLayer.y, dirtyRadius);
+      }
+      if (e.shiftKey && lastCommittedStrokeEndRef.current) {
+        for (const sp of getSymmetryTransforms(lastCommittedStrokeEndRef.current, docWidth, docHeight, symmetry)) {
+          expandDirtyRect(sp.x + activeLayer.x, sp.y + activeLayer.y, dirtyRadius);
+        }
+      }
+      scheduleComposite();
     }
   };
 
@@ -1388,29 +1465,42 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
     const coalesced = typeof nativeEvt.getCoalescedEvents === 'function' ? nativeEvt.getCoalescedEvents() : [];
     const samples = coalesced.length > 0 ? coalesced : [nativeEvt];
 
+    const useAlphaLock = !editingMask && Boolean(activeLayer.alphaLock);
     ctx.save();
     applyClipSelection(ctx);
-    if (!editingMask && activeLayer.alphaLock) {
+    if (useAlphaLock) {
       ctx.globalCompositeOperation = 'source-atop';
     }
 
     for (const ev of samples) {
       const sDoc = clientToDoc(ev.clientX, ev.clientY);
       const rawLocal = { x: sDoc.x - activeLayer.x, y: sDoc.y - activeLayer.y };
-      const alpha = Math.max(0.08, 1 - brush.smoothing / 100);
       const prevSmooth = smoothPtRef.current || rawLocal;
-      const nextPt = {
-        x: prevSmooth.x + (rawLocal.x - prevSmooth.x) * alpha,
-        y: prevSmooth.y + (rawLocal.y - prevSmooth.y) * alpha,
-      };
+      let nextPt: { x: number; y: number };
+      if (brush.pullString && brush.smoothing > 0) {
+        const stringLen = Math.max(2, (brush.smoothing / 100) * 44);
+        nextPt = computePulledStringPoint(prevSmooth, rawLocal, stringLen);
+      } else {
+        const alpha = Math.max(0.08, 1 - brush.smoothing / 100);
+        nextPt = {
+          x: prevSmooth.x + (rawLocal.x - prevSmooth.x) * alpha,
+          y: prevSmooth.y + (rawLocal.y - prevSmooth.y) * alpha,
+        };
+      }
       smoothPtRef.current = nextPt;
 
+      if (Math.hypot(nextPt.x - lastPtRef.current!.x, nextPt.y - lastPtRef.current!.y) < 0.25) {
+        continue;
+      }
+
+      const rawMovePressure =
+        ev.pointerType === 'pen' ? applyPressureGamma(ev.pressure, brush.pressureGamma ?? 1) : ev.pressure;
       const dyn = computeStylusDynamics(
         brush,
         {
           x: sDoc.x,
           y: sDoc.y,
-          pressure: ev.pressure,
+          pressure: rawMovePressure,
           tiltX: ev.tiltX,
           tiltY: ev.tiltY,
           twist: ev.twist || 0,
@@ -1470,8 +1560,23 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
             1,
             1,
             displayCanvasRef.current,
+            {
+              bgColor,
+              alphaLock: useAlphaLock,
+              reservoir: wetReservoirRef.current,
+            },
           );
         }
+      }
+
+      const dirtyRadius =
+        effectiveBrush.size * (1 + (effectiveBrush.scatter / 100) * 1.4 + (effectiveBrush.sizeJitter / 100) * 0.5) * 0.75 +
+        (activeLayer.effects?.dropShadow?.enabled ? activeLayer.effects.dropShadow.blur + 16 : 0);
+      for (const sp of getSymmetryTransforms(lastPtRef.current!, docWidth, docHeight, symmetry)) {
+        expandDirtyRect(sp.x + activeLayer.x, sp.y + activeLayer.y, dirtyRadius);
+      }
+      for (const sp of getSymmetryTransforms(nextPt, docWidth, docHeight, symmetry)) {
+        expandDirtyRect(sp.x + activeLayer.x, sp.y + activeLayer.y, dirtyRadius);
       }
 
       lastPtRef.current = nextPt;
@@ -1489,7 +1594,7 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
         pointerType: 'pen',
       });
     }
-    if (displayCanvasRef.current) compositeDocument(displayCanvasRef.current, layers, docWidth, docHeight, channels);
+    scheduleComposite();
   };
 
   const handlePointerUp = () => {
@@ -1874,6 +1979,16 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
               </>
             ) : (
               <>
+                {onOpenBrushStudio && (
+                  <button
+                    type="button"
+                    onClick={onOpenBrushStudio}
+                    title="Brush Studio & Creator Engine (F5)"
+                    className="flex items-center gap-1 px-2 py-1 rounded-full hover:bg-[var(--ps-bg-control)] text-[var(--ps-text)] whitespace-nowrap cursor-pointer"
+                  >
+                    <Paintbrush className="w-3 h-3 text-[var(--ps-accent-bright)]" /> Brush Studio
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={onOpenCameraRaw}

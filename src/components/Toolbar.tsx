@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   ArrowLeftRight,
   Bandage,
@@ -33,6 +33,11 @@ import {
   Wind,
 } from 'lucide-react';
 import type { ToolId } from '../types/editor';
+import {
+  DEFAULT_TOOLBAR_WIDTH,
+  clampToolbarWidth,
+  computeToolbarColumns,
+} from '../engine/workspaceLayout';
 
 export interface ToolMeta {
   id: ToolId;
@@ -79,6 +84,8 @@ interface ToolbarProps {
   visibleTools: ToolId[];
   fgColor: string;
   bgColor: string;
+  width?: number;
+  onResizeWidth?: (width: number) => void;
   onSelectTool: (tool: ToolId) => void;
   onToolContextMenu?: (e: React.MouseEvent, toolId: ToolId) => void;
   onChangeFgColor: (c: string) => void;
@@ -94,6 +101,8 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   visibleTools,
   fgColor,
   bgColor,
+  width = DEFAULT_TOOLBAR_WIDTH,
+  onResizeWidth,
   onSelectTool,
   onToolContextMenu,
   onChangeFgColor,
@@ -103,35 +112,80 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   onOpenCustomize,
   dockSide = 'left',
 }) => {
-  const [twoColumn, setTwoColumn] = useState(true);
+  const [resizing, setResizing] = useState(false);
+  const dragStartRef = useRef<{ startX: number; startW: number } | null>(null);
+
+  const clampedWidth = clampToolbarWidth(width);
+  const cols = computeToolbarColumns(clampedWidth);
+
+  const cycleColumns = () => {
+    if (!onResizeWidth) return;
+    if (cols === 1) onResizeWidth(DEFAULT_TOOLBAR_WIDTH);
+    else if (cols === 2) onResizeWidth(100);
+    else onResizeWidth(38);
+  };
+
+  const handleResizePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!onResizeWidth) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setResizing(true);
+    dragStartRef.current = { startX: e.clientX, startW: clampedWidth };
+    const target = e.currentTarget;
+    target.setPointerCapture?.(e.pointerId);
+
+    const onMove = (ev: PointerEvent) => {
+      if (!dragStartRef.current) return;
+      const dx = ev.clientX - dragStartRef.current.startX;
+      const next = dockSide === 'right' ? dragStartRef.current.startW - dx : dragStartRef.current.startW + dx;
+      onResizeWidth(clampToolbarWidth(next));
+    };
+
+    const onUp = () => {
+      setResizing(false);
+      dragStartRef.current = null;
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  };
+
+  const gridClass =
+    cols === 1
+      ? 'flex flex-col items-center'
+      : cols === 3
+        ? 'grid grid-cols-3 auto-rows-min content-start justify-items-center'
+        : 'grid grid-cols-2 auto-rows-min content-start justify-items-center';
 
   return (
     <>
-      {/* Desktop / Tablet Vertical Shoal Tool Dock */}
+      {/* Desktop / Tablet Vertical Shoal Tool Dock with Drag-Resizable Edge */}
       <aside
         aria-label="Tools toolbar"
-        className={`hidden md:flex flex-col bg-[var(--ps-bg-panel)] ${
+        data-testid="tools-toolbar"
+        style={{ width: `${clampedWidth}px` }}
+        className={`hidden md:flex flex-col relative bg-[var(--ps-bg-panel)] ${
           dockSide === 'right' ? 'border-l' : 'border-r'
-        } border-[var(--ps-border)] shrink-0 z-20 select-none ${
-          twoColumn ? 'w-[66px]' : 'w-[38px]'
-        }`}
+        } border-[var(--ps-border)] shrink-0 z-20 select-none`}
       >
-        {/* Photoshop 1-col / 2-col collapse chevron bar */}
+        {/* Photoshop 1/2/3-col cycle chevron bar */}
         <button
           type="button"
-          onClick={() => setTwoColumn((v) => !v)}
-          aria-label={twoColumn ? 'Switch to single column toolbar' : 'Switch to two column toolbar'}
-          className="h-4 w-full bg-[var(--ps-bg-panel-header)] border-b border-[var(--ps-border)] text-[9px] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] flex items-center justify-start px-1.5 cursor-pointer"
+          onClick={cycleColumns}
+          aria-label={`Cycle toolbar columns (currently ${cols} column${cols > 1 ? 's' : ''})`}
+          title="Click to cycle 1/2/3 columns · Drag edge to resize freely"
+          className="h-4 w-full bg-[var(--ps-bg-panel-header)] border-b border-[var(--ps-border)] text-[9px] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] flex items-center justify-between px-1.5 cursor-pointer"
         >
-          {twoColumn ? '«' : '»'}
+          <span>{cols === 1 ? '»' : '«'}</span>
+          {cols === 3 && <span className="text-[8px] font-mono-num opacity-70">{clampedWidth}px</span>}
         </button>
 
         {/* Tool buttons */}
-        <div
-          className={`flex-1 overflow-y-auto overflow-x-hidden p-1 gap-0.5 ${
-            twoColumn ? 'grid grid-cols-2 auto-rows-min content-start' : 'flex flex-col items-center'
-          }`}
-        >
+        <div className={`flex-1 overflow-y-auto overflow-x-hidden p-1 gap-0.5 ${gridClass}`}>
           {visibleTools.map((toolId) => {
             const meta = TOOL_REGISTRY[toolId];
             if (!meta) return null;
@@ -231,6 +285,26 @@ export const Toolbar: React.FC<ToolbarProps> = ({
             />
           </div>
         </div>
+
+        {/* Edge-Drag Horizontal Resizer */}
+        {onResizeWidth && (
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize tools toolbar"
+            data-testid="toolbar-resizer"
+            title="Drag to resize toolbar · Double-click to reset"
+            onPointerDown={handleResizePointerDown}
+            onDoubleClick={() => onResizeWidth(DEFAULT_TOOLBAR_WIDTH)}
+            className={`absolute top-0 bottom-0 w-[6px] cursor-col-resize z-30 transition-colors ${
+              dockSide === 'right' ? '-left-[3px]' : '-right-[3px]'
+            } ${
+              resizing
+                ? 'bg-[var(--ps-accent-bright)]/80'
+                : 'bg-transparent hover:bg-[var(--ps-accent-bright)]/50'
+            }`}
+          />
+        )}
       </aside>
 
       {/* Mobile Compact Bottom Tool Strip (< md) */}

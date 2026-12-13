@@ -48,11 +48,21 @@ describe('Hyper-Detail Vector Tracing & Ink Splat Engine', () => {
       { x: 100, y: 100 },
       { x: 0, y: 100 },
     ];
-    const anchors = fitBezierAnchors(sharpSquare, 60, 0.35);
-    assert.equal(anchors.length, 4);
-    // 90 deg turn exceeds 60 deg threshold -> sharp corner (no Bezier handles)
-    assert.equal(anchors[0].handleIn, undefined);
-    assert.equal(anchors[0].handleOut, undefined);
+    // Interior angle is 90 deg, which is sharper than 110 deg threshold -> crisp corners (no handles)
+    const sharpAnchors = fitBezierAnchors(sharpSquare, 110, 60);
+    assert.equal(sharpAnchors.length, 4);
+    assert.equal(sharpAnchors[0].cp1x, undefined);
+    assert.equal(sharpAnchors[0].cp2x, undefined);
+
+    // Smooth octagon (135 deg interior angles > 110 deg threshold) -> gets Bezier handles
+    const smoothOctagon = Array.from({ length: 8 }, (_, i) => {
+      const a = (i * Math.PI * 2) / 8;
+      return { x: 50 + Math.cos(a) * 40, y: 50 + Math.sin(a) * 40 };
+    });
+    const smoothAnchors = fitBezierAnchors(smoothOctagon, 110, 60);
+    assert.equal(smoothAnchors.length, 8);
+    assert.notEqual(smoothAnchors[0].cp1x, undefined);
+    assert.notEqual(smoothAnchors[0].cp2x, undefined);
   });
 
   it('traces a multi-color RGBA synthetic logo image into editable VectorShape paths', () => {
@@ -86,9 +96,9 @@ describe('Hyper-Detail Vector Tracing & Ink Splat Engine', () => {
     const res = traceImageToVectors(rgba, w, h, {
       ...DEFAULT_TRACE_OPTIONS,
       mode: 'color',
-      maxColors: 4,
+      colorCount: 4,
       ignoreWhiteBg: true,
-      minArea: 12,
+      minAreaPx: 12,
     });
 
     assert.ok(res.shapes.length >= 2, `Expected >=2 traced vector shapes, got ${res.shapes.length}`);

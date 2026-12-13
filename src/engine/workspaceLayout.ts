@@ -7,10 +7,24 @@ export type WorkspacePresetId =
   | 'vector'
   | 'minimal';
 
+export const MIN_TOOLBAR_WIDTH = 38;
+export const MAX_TOOLBAR_WIDTH = 136;
+export const DEFAULT_TOOLBAR_WIDTH = 66;
+
+export const MIN_INSPECTOR_WIDTH = 228;
+export const MAX_INSPECTOR_WIDTH = 540;
+export const DEFAULT_INSPECTOR_WIDTH = 312;
+
+export const MIN_SECTION_HEIGHT = 110;
+export const MAX_SECTION_HEIGHT = 560;
+
 export interface WorkspaceLayoutState {
   presetId: WorkspacePresetId;
   toolbarSide: 'left' | 'right';
   inspectorSide: 'right' | 'left';
+  toolbarWidth: number;
+  inspectorWidth: number;
+  sectionHeights: Partial<Record<DockSectionId, number>>;
   dockOrder: DockSectionId[];
   collapsedSections: Partial<Record<DockSectionId, boolean>>;
   hiddenSections: DockSectionId[];
@@ -31,6 +45,27 @@ export const DOCK_SECTION_LABELS: Record<DockSectionId, string> = {
   'layers-history': 'Layers & History',
 };
 
+export function clampToolbarWidth(width: number): number {
+  if (!Number.isFinite(width)) return DEFAULT_TOOLBAR_WIDTH;
+  return Math.max(MIN_TOOLBAR_WIDTH, Math.min(MAX_TOOLBAR_WIDTH, Math.round(width)));
+}
+
+export function clampInspectorWidth(width: number): number {
+  if (!Number.isFinite(width)) return DEFAULT_INSPECTOR_WIDTH;
+  return Math.max(MIN_INSPECTOR_WIDTH, Math.min(MAX_INSPECTOR_WIDTH, Math.round(width)));
+}
+
+export function clampSectionHeight(height: number): number {
+  if (!Number.isFinite(height)) return 240;
+  return Math.max(MIN_SECTION_HEIGHT, Math.min(MAX_SECTION_HEIGHT, Math.round(height)));
+}
+
+export function computeToolbarColumns(width: number): 1 | 2 | 3 {
+  if (width < 54) return 1;
+  if (width >= 96) return 3;
+  return 2;
+}
+
 export interface WorkspacePresetMeta {
   id: WorkspacePresetId;
   name: string;
@@ -47,6 +82,9 @@ export const WORKSPACE_PRESETS: WorkspacePresetMeta[] = [
       presetId: 'shoal-modern',
       toolbarSide: 'left',
       inspectorSide: 'right',
+      toolbarWidth: DEFAULT_TOOLBAR_WIDTH,
+      inspectorWidth: DEFAULT_INSPECTOR_WIDTH,
+      sectionHeights: {},
       dockOrder: ['navigator-color', 'inspector-brush', 'layers-history'],
       collapsedSections: {},
       hiddenSections: [],
@@ -63,6 +101,9 @@ export const WORKSPACE_PRESETS: WorkspacePresetMeta[] = [
       presetId: 'illustration',
       toolbarSide: 'left',
       inspectorSide: 'right',
+      toolbarWidth: DEFAULT_TOOLBAR_WIDTH,
+      inspectorWidth: 328,
+      sectionHeights: {},
       dockOrder: ['inspector-brush', 'navigator-color', 'layers-history'],
       collapsedSections: {},
       hiddenSections: [],
@@ -79,6 +120,9 @@ export const WORKSPACE_PRESETS: WorkspacePresetMeta[] = [
       presetId: 'photography',
       toolbarSide: 'left',
       inspectorSide: 'right',
+      toolbarWidth: DEFAULT_TOOLBAR_WIDTH,
+      inspectorWidth: 324,
+      sectionHeights: {},
       dockOrder: ['navigator-color', 'layers-history', 'inspector-brush'],
       collapsedSections: {},
       hiddenSections: [],
@@ -95,6 +139,9 @@ export const WORKSPACE_PRESETS: WorkspacePresetMeta[] = [
       presetId: 'vector',
       toolbarSide: 'left',
       inspectorSide: 'right',
+      toolbarWidth: 98,
+      inspectorWidth: 320,
+      sectionHeights: {},
       dockOrder: ['inspector-brush', 'layers-history', 'navigator-color'],
       collapsedSections: {},
       hiddenSections: [],
@@ -111,6 +158,9 @@ export const WORKSPACE_PRESETS: WorkspacePresetMeta[] = [
       presetId: 'minimal',
       toolbarSide: 'left',
       inspectorSide: 'right',
+      toolbarWidth: 42,
+      inspectorWidth: 264,
+      sectionHeights: {},
       dockOrder: ['layers-history', 'navigator-color', 'inspector-brush'],
       collapsedSections: {},
       hiddenSections: ['navigator-color', 'inspector-brush'],
@@ -123,6 +173,7 @@ export const WORKSPACE_PRESETS: WorkspacePresetMeta[] = [
 
 export const DEFAULT_WORKSPACE_LAYOUT: WorkspaceLayoutState = {
   ...WORKSPACE_PRESETS[0].layout,
+  sectionHeights: {},
   dockOrder: [...WORKSPACE_PRESETS[0].layout.dockOrder],
   collapsedSections: {},
   hiddenSections: [],
@@ -132,6 +183,7 @@ export function getPresetLayout(presetId: WorkspacePresetId): WorkspaceLayoutSta
   const found = WORKSPACE_PRESETS.find((p) => p.id === presetId) ?? WORKSPACE_PRESETS[0];
   return {
     ...found.layout,
+    sectionHeights: { ...found.layout.sectionHeights },
     dockOrder: [...found.layout.dockOrder],
     collapsedSections: { ...found.layout.collapsedSections },
     hiddenSections: [...found.layout.hiddenSections],
@@ -206,6 +258,43 @@ export function swapWorkspaceSides(state: WorkspaceLayoutState): WorkspaceLayout
   };
 }
 
+export function setToolbarWidthState(
+  state: WorkspaceLayoutState,
+  width: number,
+): WorkspaceLayoutState {
+  return {
+    ...state,
+    toolbarWidth: clampToolbarWidth(width),
+  };
+}
+
+export function setInspectorWidthState(
+  state: WorkspaceLayoutState,
+  width: number,
+): WorkspaceLayoutState {
+  return {
+    ...state,
+    inspectorWidth: clampInspectorWidth(width),
+  };
+}
+
+export function setSectionHeightState(
+  state: WorkspaceLayoutState,
+  id: DockSectionId,
+  height: number | undefined,
+): WorkspaceLayoutState {
+  const next = { ...state.sectionHeights };
+  if (height === undefined) {
+    delete next[id];
+  } else {
+    next[id] = clampSectionHeight(height);
+  }
+  return {
+    ...state,
+    sectionHeights: next,
+  };
+}
+
 export function sanitizeWorkspaceLayout(raw: unknown): WorkspaceLayoutState {
   if (!raw || typeof raw !== 'object') return resetWorkspaceLayout();
   const obj = raw as Partial<WorkspaceLayoutState>;
@@ -224,12 +313,31 @@ export function sanitizeWorkspaceLayout(raw: unknown): WorkspaceLayoutState {
     ? obj.hiddenSections.filter((id): id is DockSectionId => validIds.has(id as DockSectionId))
     : [];
 
+  const sanitizedHeights: Partial<Record<DockSectionId, number>> = {};
+  if (obj.sectionHeights && typeof obj.sectionHeights === 'object') {
+    for (const id of ALL_DOCK_SECTIONS) {
+      const val = (obj.sectionHeights as Record<string, unknown>)[id];
+      if (typeof val === 'number' && Number.isFinite(val)) {
+        sanitizedHeights[id] = clampSectionHeight(val);
+      }
+    }
+  }
+
   return {
     presetId: WORKSPACE_PRESETS.some((p) => p.id === obj.presetId)
       ? (obj.presetId as WorkspacePresetId)
       : 'shoal-modern',
     toolbarSide: obj.toolbarSide === 'right' ? 'right' : 'left',
     inspectorSide: obj.inspectorSide === 'left' ? 'left' : 'right',
+    toolbarWidth:
+      typeof obj.toolbarWidth === 'number'
+        ? clampToolbarWidth(obj.toolbarWidth)
+        : DEFAULT_TOOLBAR_WIDTH,
+    inspectorWidth:
+      typeof obj.inspectorWidth === 'number'
+        ? clampInspectorWidth(obj.inspectorWidth)
+        : DEFAULT_INSPECTOR_WIDTH,
+    sectionHeights: sanitizedHeights,
     dockOrder: dedupedOrder,
     collapsedSections:
       obj.collapsedSections && typeof obj.collapsedSections === 'object' ? obj.collapsedSections : {},

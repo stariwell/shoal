@@ -4,16 +4,21 @@ import {
   ArrowUp,
   ChevronDown,
   ChevronRight,
+  Contrast,
   Copy,
   CornerDownRight,
   Eye,
   EyeOff,
+  Folder,
+  FolderOpen,
+  FolderPlus,
   Grid,
   GripVertical,
   Image as ImageIcon,
   Layers as LayersIcon,
   Lock,
   Merge,
+  Paintbrush,
   Pen,
   PenTool,
   Plus,
@@ -28,6 +33,7 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  AdjustmentKind,
   BlendMode,
   BrushSettings,
   CollabChatMessage,
@@ -36,6 +42,7 @@ import type {
   Layer,
   LocaleCode,
 } from '../types/editor';
+import { ADJUSTMENT_LABELS, ALL_ADJUSTMENT_KINDS } from '../engine/adjustments';
 import type { ChannelVisibility } from '../engine/compositor';
 import {
   GRADIENT_PRESETS,
@@ -47,11 +54,15 @@ import {
   rgbToHex,
   rgbToHsb,
 } from '../engine/color';
-import { BRUSH_PRESETS, drawBrushSegment } from '../engine/brush';
+import { BRUSH_PRESETS, createDefaultBrushSettings, renderBrushStrokePreview } from '../engine/brush';
+import type { BrushPreset } from '../engine/brush';
 import { computeHistogram } from '../engine/filters';
 import type { PressureCurve, TabletSettings } from '../engine/tablet';
 import {
+  DEFAULT_INSPECTOR_WIDTH,
   DOCK_SECTION_LABELS,
+  clampInspectorWidth,
+  clampSectionHeight,
   type DockSectionId,
   type WorkspaceLayoutState,
 } from '../engine/workspaceLayout';
@@ -89,11 +100,15 @@ interface RightPanelsProps {
   onMoveDock: (id: DockSectionId, dir: 'up' | 'down') => void;
   onToggleDockCollapsed: (id: DockSectionId) => void;
   onToggleDockHidden: (id: DockSectionId) => void;
+  onResizeInspectorWidth?: (width: number) => void;
+  onResizeSectionHeight?: (id: DockSectionId, height: number | undefined) => void;
   onResetWorkspaceLayout: () => void;
   gradientPresetId: string;
   onSelectGradientPreset: (id: string) => void;
   brush: BrushSettings;
+  customBrushes?: BrushPreset[];
   onChangeBrush: (patch: Partial<BrushSettings>) => void;
+  onOpenBrushStudio?: () => void;
   tabletSettings: TabletSettings;
   onChangeTabletSettings: (patch: Partial<TabletSettings>) => void;
   layers: Layer[];
@@ -107,6 +122,8 @@ interface RightPanelsProps {
   onAddLayer: () => void;
   onAddVectorLayer: () => void;
   onAddTextLayer: () => void;
+  onAddAdjustmentLayer?: (kind: AdjustmentKind) => void;
+  onAddLayerGroup?: () => void;
   onDuplicateLayer: () => void;
   onDeleteLayer: (id: string) => void;
   onMoveLayerOrder: (id: string, dir: 'up' | 'down') => void;
@@ -158,11 +175,15 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
   onMoveDock,
   onToggleDockCollapsed,
   onToggleDockHidden,
+  onResizeInspectorWidth,
+  onResizeSectionHeight,
   onResetWorkspaceLayout,
   gradientPresetId,
   onSelectGradientPreset,
   brush,
+  customBrushes = [],
   onChangeBrush,
+  onOpenBrushStudio,
   tabletSettings,
   onChangeTabletSettings,
   layers,
@@ -176,6 +197,8 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
   onAddLayer,
   onAddVectorLayer,
   onAddTextLayer,
+  onAddAdjustmentLayer,
+  onAddLayerGroup,
   onDuplicateLayer,
   onDeleteLayer,
   onMoveLayerOrder,
@@ -221,9 +244,13 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
   const [harmonyMode, setHarmonyMode] = useState<'analogous' | 'complementary' | 'triadic' | 'valueRamp'>('analogous');
   const [dragSectionId, setDragSectionId] = useState<DockSectionId | null>(null);
   const [dragOverId, setDragOverId] = useState<DockSectionId | null>(null);
+  const [showAdjMenu, setShowAdjMenu] = useState(false);
+  const [resizingSidebar, setResizingSidebar] = useState(false);
+  const [resizingSectionId, setResizingSectionId] = useState<DockSectionId | null>(null);
 
   const brushPreviewRef = useRef<HTMLCanvasElement>(null);
   const histogramRef = useRef<HTMLCanvasElement>(null);
+  const sectionRefs = useRef<Partial<Record<DockSectionId, HTMLElement | null>>>({});
 
   const activeLayer = layers.find((l) => l.id === activeLayerId) || layers[0];
   const rgb = hexToRgb(fgColor);
@@ -231,25 +258,13 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
   const cmyk = rgbToCmyk(rgb.r, rgb.g, rgb.b);
   const harmonies = useMemo(() => computeColorHarmonies(fgColor), [fgColor]);
 
-  // Live Brush Stroke Preview Canvas (shows tapered pressure curve)
+  // Live Brush Stroke Preview Canvas (shows real engine texture, wet mix, bristle & taper)
   useEffect(() => {
     if (activeMidTab !== 'brush' || !brushPreviewRef.current) return;
-    const c = brushPreviewRef.current;
-    const ctx = c.getContext('2d');
-    if (!ctx) return;
-    ctx.clearRect(0, 0, c.width, c.height);
-    ctx.fillStyle = '#1b1b1b';
-    ctx.fillRect(0, 0, c.width, c.height);
-    const previewBrush: BrushSettings = { ...brush, size: Math.min(34, Math.max(4, brush.size * 0.55)) };
-    const pts: Array<{ x: number; y: number; pressure: number }> = [];
-    for (let i = 0; i <= 28; i++) {
-      const u = i / 28;
-      const pressure = tabletSettings.pressureSize ? Math.sin(u * Math.PI) * 0.85 + 0.15 : 1;
-      pts.push({ x: 18 + u * (c.width - 36), y: c.height / 2 + Math.sin(u * Math.PI * 2) * 14, pressure });
-    }
-    for (let i = 1; i < pts.length; i++) {
-      drawBrushSegment(ctx, pts[i - 1], pts[i], fgColor, previewBrush, 'brush', pts[i].pressure, pts[i - 1].pressure);
-    }
+    renderBrushStrokePreview(brushPreviewRef.current, brush, fgColor, '#111827', {
+      darkBg: true,
+      pressureCurve: tabletSettings.pressureSize,
+    });
   }, [activeMidTab, brush, fgColor, tabletSettings.pressureSize]);
 
   // Live Histogram Canvas
@@ -287,9 +302,18 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
     drawChannel(hist.luma, 'rgba(229, 229, 229, 0.55)');
   }, [activeMidTab, displayCanvas, compositeTrigger]);
 
-  const filteredLayers = layers.filter((l) =>
-    layerFilter.trim() ? l.name.toLowerCase().includes(layerFilter.trim().toLowerCase()) : true,
-  );
+  const collapsedGroups = useMemo(() => {
+    const set = new Set<string>();
+    for (const l of layers) {
+      if (l.type === 'group' && l.expanded === false) set.add(l.id);
+    }
+    return set;
+  }, [layers]);
+
+  const filteredLayers = layers.filter((l) => {
+    if (l.parentId && collapsedGroups.has(l.parentId)) return false;
+    return layerFilter.trim() ? l.name.toLowerCase().includes(layerFilter.trim().toLowerCase()) : true;
+  });
 
   const allVectorShapes = layers.flatMap((l) =>
     (l.vectorShapes || []).map((s) => ({ layerId: l.id, layerName: l.name, shape: s })),
@@ -298,6 +322,55 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
   const visibleSections = workspaceLayout.dockOrder.filter(
     (id) => !workspaceLayout.hiddenSections.includes(id),
   );
+
+  const sidebarWidth = clampInspectorWidth(workspaceLayout.inspectorWidth ?? DEFAULT_INSPECTOR_WIDTH);
+  const dockOnLeft = workspaceLayout.inspectorSide === 'left';
+
+  const handleSidebarResizeDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!onResizeInspectorWidth) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setResizingSidebar(true);
+    const startX = e.clientX;
+    const startW = sidebarWidth;
+    const onMove = (ev: PointerEvent) => {
+      const dx = ev.clientX - startX;
+      const next = dockOnLeft ? startW + dx : startW - dx;
+      onResizeInspectorWidth(clampInspectorWidth(next));
+    };
+    const onUp = () => {
+      setResizingSidebar(false);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  };
+
+  const handleSectionResizeDown = (e: React.PointerEvent<HTMLDivElement>, sectionId: DockSectionId) => {
+    if (!onResizeSectionHeight) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const el = sectionRefs.current[sectionId];
+    const startH = el ? el.getBoundingClientRect().height : workspaceLayout.sectionHeights?.[sectionId] ?? 240;
+    const startY = e.clientY;
+    setResizingSectionId(sectionId);
+    const onMove = (ev: PointerEvent) => {
+      const dy = ev.clientY - startY;
+      onResizeSectionHeight(sectionId, clampSectionHeight(startH + dy));
+    };
+    const onUp = () => {
+      setResizingSectionId(null);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  };
 
   const renderDockControls = (sectionId: DockSectionId) => {
     const idx = visibleSections.indexOf(sectionId);
@@ -368,13 +441,18 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
 
   const renderColorSection = () => {
     const collapsed = Boolean(workspaceLayout.collapsedSections['navigator-color']);
+    const customHeight = workspaceLayout.sectionHeights?.['navigator-color'];
     return (
       <section
         key="navigator-color"
+        ref={(el) => {
+          sectionRefs.current['navigator-color'] = el;
+        }}
         data-section-id="navigator-color"
         data-drag-over={dragOverId === 'navigator-color'}
+        style={!collapsed && customHeight ? { height: `${customHeight}px` } : undefined}
         {...dockDragHandlers('navigator-color')}
-        className="shoal-dock-card border-b border-[var(--ps-border)] flex flex-col shrink-0"
+        className="shoal-dock-card border-b border-[var(--ps-border)] flex flex-col shrink-0 overflow-hidden"
       >
         <div
           role="tablist"
@@ -385,7 +463,7 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
             setDragSectionId(null);
             setDragOverId(null);
           }}
-          className="h-7 bg-[var(--ps-bg-panel-header)] border-b border-[var(--ps-border)] flex items-center px-1 gap-0.5 cursor-grab active:cursor-grabbing"
+          className="h-7 bg-[var(--ps-bg-panel-header)] border-b border-[var(--ps-border)] flex items-center px-1 gap-0.5 cursor-grab active:cursor-grabbing shrink-0"
         >
           <GripVertical className="w-3 h-3 text-[var(--ps-text-dim)] shrink-0 mr-0.5" aria-hidden="true" />
           {(
@@ -414,7 +492,7 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
           {renderDockControls('navigator-color')}
         </div>
 
-        {!collapsed && <div className="p-2.5">
+        {!collapsed && <div className="p-2.5 flex-1 overflow-y-auto">
           {activeTopTab === 'color' && (
             <div className="space-y-2">
               <div className="flex items-center gap-2">
@@ -606,13 +684,20 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
 
   const renderInspectorSection = () => {
     const collapsed = Boolean(workspaceLayout.collapsedSections['inspector-brush']);
+    const customHeight = workspaceLayout.sectionHeights?.['inspector-brush'];
     return (
       <section
         key="inspector-brush"
+        ref={(el) => {
+          sectionRefs.current['inspector-brush'] = el;
+        }}
         data-section-id="inspector-brush"
         data-drag-over={dragOverId === 'inspector-brush'}
+        style={!collapsed && customHeight ? { height: `${customHeight}px` } : undefined}
         {...dockDragHandlers('inspector-brush')}
-        className="shoal-dock-card border-b border-[var(--ps-border)] flex flex-col shrink-0 max-h-[258px]"
+        className={`shoal-dock-card border-b border-[var(--ps-border)] flex flex-col shrink-0 overflow-hidden ${
+          !collapsed && !customHeight ? 'max-h-[258px]' : ''
+        }`}
       >
         <div
           role="tablist"
@@ -676,6 +761,297 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
                   />
                 </label>
               </div>
+
+              {activeLayer.type === 'adjustment' && activeLayer.adjustment && (
+                <div className="p-2 rounded bg-[var(--ps-bg-app)] border border-[var(--ps-border)] space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10.5px] font-semibold text-[var(--ps-accent-bright)] flex items-center gap-1">
+                      <Contrast className="w-3 h-3" /> {ADJUSTMENT_LABELS[activeLayer.adjustment.kind]}
+                    </span>
+                    <span className="text-[9px] uppercase tracking-wider text-[var(--ps-text-dim)]">Live</span>
+                  </div>
+                  {activeLayer.adjustment.kind === 'brightness-contrast' && (
+                    <>
+                      <label className="flex items-center gap-2 text-[10px]">
+                        <span className="w-16 text-[var(--ps-text-muted)]">Brightness</span>
+                        <input
+                          type="range"
+                          min={-100}
+                          max={100}
+                          value={activeLayer.adjustment.brightness ?? 0}
+                          onChange={(e) =>
+                            onUpdateLayer(activeLayer.id, {
+                              adjustment: { ...activeLayer.adjustment!, brightness: Number(e.target.value) },
+                            })
+                          }
+                          className="flex-1 ps-slider"
+                        />
+                        <span className="w-8 text-right font-mono-num">{activeLayer.adjustment.brightness ?? 0}</span>
+                      </label>
+                      <label className="flex items-center gap-2 text-[10px]">
+                        <span className="w-16 text-[var(--ps-text-muted)]">Contrast</span>
+                        <input
+                          type="range"
+                          min={-100}
+                          max={100}
+                          value={activeLayer.adjustment.contrast ?? 0}
+                          onChange={(e) =>
+                            onUpdateLayer(activeLayer.id, {
+                              adjustment: { ...activeLayer.adjustment!, contrast: Number(e.target.value) },
+                            })
+                          }
+                          className="flex-1 ps-slider"
+                        />
+                        <span className="w-8 text-right font-mono-num">{activeLayer.adjustment.contrast ?? 0}</span>
+                      </label>
+                    </>
+                  )}
+                  {activeLayer.adjustment.kind === 'hue-saturation' && (
+                    <>
+                      <label className="flex items-center gap-2 text-[10px]">
+                        <span className="w-16 text-[var(--ps-text-muted)]">Hue</span>
+                        <input
+                          type="range"
+                          min={-180}
+                          max={180}
+                          value={activeLayer.adjustment.hue ?? 0}
+                          onChange={(e) =>
+                            onUpdateLayer(activeLayer.id, {
+                              adjustment: { ...activeLayer.adjustment!, hue: Number(e.target.value) },
+                            })
+                          }
+                          className="flex-1 ps-slider"
+                        />
+                        <span className="w-8 text-right font-mono-num">{activeLayer.adjustment.hue ?? 0}°</span>
+                      </label>
+                      <label className="flex items-center gap-2 text-[10px]">
+                        <span className="w-16 text-[var(--ps-text-muted)]">Saturation</span>
+                        <input
+                          type="range"
+                          min={-100}
+                          max={100}
+                          value={activeLayer.adjustment.saturation ?? 0}
+                          onChange={(e) =>
+                            onUpdateLayer(activeLayer.id, {
+                              adjustment: { ...activeLayer.adjustment!, saturation: Number(e.target.value) },
+                            })
+                          }
+                          className="flex-1 ps-slider"
+                        />
+                        <span className="w-8 text-right font-mono-num">{activeLayer.adjustment.saturation ?? 0}</span>
+                      </label>
+                      <label className="flex items-center gap-2 text-[10px]">
+                        <span className="w-16 text-[var(--ps-text-muted)]">Lightness</span>
+                        <input
+                          type="range"
+                          min={-100}
+                          max={100}
+                          value={activeLayer.adjustment.lightness ?? 0}
+                          onChange={(e) =>
+                            onUpdateLayer(activeLayer.id, {
+                              adjustment: { ...activeLayer.adjustment!, lightness: Number(e.target.value) },
+                            })
+                          }
+                          className="flex-1 ps-slider"
+                        />
+                        <span className="w-8 text-right font-mono-num">{activeLayer.adjustment.lightness ?? 0}</span>
+                      </label>
+                    </>
+                  )}
+                  {activeLayer.adjustment.kind === 'exposure' && (
+                    <>
+                      <label className="flex items-center gap-2 text-[10px]">
+                        <span className="w-16 text-[var(--ps-text-muted)]">Exposure</span>
+                        <input
+                          type="range"
+                          min={-300}
+                          max={300}
+                          value={Math.round((activeLayer.adjustment.exposure ?? 0) * 100)}
+                          onChange={(e) =>
+                            onUpdateLayer(activeLayer.id, {
+                              adjustment: { ...activeLayer.adjustment!, exposure: Number(e.target.value) / 100 },
+                            })
+                          }
+                          className="flex-1 ps-slider"
+                        />
+                        <span className="w-9 text-right font-mono-num">{(activeLayer.adjustment.exposure ?? 0).toFixed(2)}</span>
+                      </label>
+                      <label className="flex items-center gap-2 text-[10px]">
+                        <span className="w-16 text-[var(--ps-text-muted)]">Gamma</span>
+                        <input
+                          type="range"
+                          min={20}
+                          max={300}
+                          value={Math.round((activeLayer.adjustment.gamma ?? 1) * 100)}
+                          onChange={(e) =>
+                            onUpdateLayer(activeLayer.id, {
+                              adjustment: { ...activeLayer.adjustment!, gamma: Number(e.target.value) / 100 },
+                            })
+                          }
+                          className="flex-1 ps-slider"
+                        />
+                        <span className="w-9 text-right font-mono-num">{(activeLayer.adjustment.gamma ?? 1).toFixed(2)}</span>
+                      </label>
+                    </>
+                  )}
+                  {activeLayer.adjustment.kind === 'color-balance' && (
+                    <>
+                      {(
+                        [
+                          ['Cyan/Red', 'redShift'],
+                          ['Mag/Green', 'greenShift'],
+                          ['Yel/Blue', 'blueShift'],
+                        ] as const
+                      ).map(([lbl, key]) => (
+                        <label key={key} className="flex items-center gap-2 text-[10px]">
+                          <span className="w-16 text-[var(--ps-text-muted)]">{lbl}</span>
+                          <input
+                            type="range"
+                            min={-100}
+                            max={100}
+                            value={activeLayer.adjustment![key] ?? 0}
+                            onChange={(e) =>
+                              onUpdateLayer(activeLayer.id, {
+                                adjustment: { ...activeLayer.adjustment!, [key]: Number(e.target.value) },
+                              })
+                            }
+                            className="flex-1 ps-slider"
+                          />
+                          <span className="w-8 text-right font-mono-num">{activeLayer.adjustment![key] ?? 0}</span>
+                        </label>
+                      ))}
+                    </>
+                  )}
+                  {activeLayer.adjustment.kind === 'vibrance' && (
+                    <>
+                      <label className="flex items-center gap-2 text-[10px]">
+                        <span className="w-16 text-[var(--ps-text-muted)]">Vibrance</span>
+                        <input
+                          type="range"
+                          min={-100}
+                          max={100}
+                          value={activeLayer.adjustment.vibrance ?? 0}
+                          onChange={(e) =>
+                            onUpdateLayer(activeLayer.id, {
+                              adjustment: { ...activeLayer.adjustment!, vibrance: Number(e.target.value) },
+                            })
+                          }
+                          className="flex-1 ps-slider"
+                        />
+                        <span className="w-8 text-right font-mono-num">{activeLayer.adjustment.vibrance ?? 0}</span>
+                      </label>
+                      <label className="flex items-center gap-2 text-[10px]">
+                        <span className="w-16 text-[var(--ps-text-muted)]">Saturation</span>
+                        <input
+                          type="range"
+                          min={-100}
+                          max={100}
+                          value={activeLayer.adjustment.saturation ?? 0}
+                          onChange={(e) =>
+                            onUpdateLayer(activeLayer.id, {
+                              adjustment: { ...activeLayer.adjustment!, saturation: Number(e.target.value) },
+                            })
+                          }
+                          className="flex-1 ps-slider"
+                        />
+                        <span className="w-8 text-right font-mono-num">{activeLayer.adjustment.saturation ?? 0}</span>
+                      </label>
+                    </>
+                  )}
+                  {activeLayer.adjustment.kind === 'photo-filter' && (
+                    <>
+                      <div className="flex items-center justify-between text-[10px]">
+                        <span className="text-[var(--ps-text-muted)]">Optical Tint Color</span>
+                        <input
+                          type="color"
+                          value={activeLayer.adjustment.filterColor || '#f59e0b'}
+                          onChange={(e) =>
+                            onUpdateLayer(activeLayer.id, {
+                              adjustment: { ...activeLayer.adjustment!, filterColor: e.target.value },
+                            })
+                          }
+                          className="w-7 h-5 rounded bg-transparent cursor-pointer"
+                        />
+                      </div>
+                      <label className="flex items-center gap-2 text-[10px]">
+                        <span className="w-16 text-[var(--ps-text-muted)]">Density</span>
+                        <input
+                          type="range"
+                          min={0}
+                          max={100}
+                          value={activeLayer.adjustment.filterDensity ?? 30}
+                          onChange={(e) =>
+                            onUpdateLayer(activeLayer.id, {
+                              adjustment: { ...activeLayer.adjustment!, filterDensity: Number(e.target.value) },
+                            })
+                          }
+                          className="flex-1 ps-slider"
+                        />
+                        <span className="w-8 text-right font-mono-num">{activeLayer.adjustment.filterDensity ?? 30}%</span>
+                      </label>
+                    </>
+                  )}
+                  {activeLayer.adjustment.kind === 'black-and-white' && (
+                    <label className="flex items-center gap-2 text-[10px]">
+                      <span className="w-16 text-[var(--ps-text-muted)]">Contrast</span>
+                      <input
+                        type="range"
+                        min={-100}
+                        max={100}
+                        value={activeLayer.adjustment.contrast ?? 15}
+                        onChange={(e) =>
+                          onUpdateLayer(activeLayer.id, {
+                            adjustment: { ...activeLayer.adjustment!, contrast: Number(e.target.value) },
+                          })
+                        }
+                        className="flex-1 ps-slider"
+                      />
+                      <span className="w-8 text-right font-mono-num">{activeLayer.adjustment.contrast ?? 15}</span>
+                    </label>
+                  )}
+                  {activeLayer.adjustment.kind === 'posterize' && (
+                    <label className="flex items-center gap-2 text-[10px]">
+                      <span className="w-16 text-[var(--ps-text-muted)]">Levels</span>
+                      <input
+                        type="range"
+                        min={2}
+                        max={24}
+                        value={activeLayer.adjustment.levels ?? 6}
+                        onChange={(e) =>
+                          onUpdateLayer(activeLayer.id, {
+                            adjustment: { ...activeLayer.adjustment!, levels: Number(e.target.value) },
+                          })
+                        }
+                        className="flex-1 ps-slider"
+                      />
+                      <span className="w-8 text-right font-mono-num">{activeLayer.adjustment.levels ?? 6}</span>
+                    </label>
+                  )}
+                  {activeLayer.adjustment.kind === 'threshold' && (
+                    <label className="flex items-center gap-2 text-[10px]">
+                      <span className="w-16 text-[var(--ps-text-muted)]">Cutoff</span>
+                      <input
+                        type="range"
+                        min={1}
+                        max={254}
+                        value={activeLayer.adjustment.threshold ?? 128}
+                        onChange={(e) =>
+                          onUpdateLayer(activeLayer.id, {
+                            adjustment: { ...activeLayer.adjustment!, threshold: Number(e.target.value) },
+                          })
+                        }
+                        className="flex-1 ps-slider"
+                      />
+                      <span className="w-8 text-right font-mono-num">{activeLayer.adjustment.threshold ?? 128}</span>
+                    </label>
+                  )}
+                  {activeLayer.adjustment.kind === 'invert' && (
+                    <p className="text-[10px] text-[var(--ps-text-muted)]">
+                      Non-destructively inverts all layers below. Adjust layer Opacity or Clip Mask to refine.
+                    </p>
+                  )}
+                </div>
+              )}
 
               {activeLayer.type === 'text' && activeLayer.textData && (
                 <div className="space-y-1.5 pt-1 border-t border-[var(--ps-border-subtle)]">
@@ -833,19 +1209,28 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
             <div className="space-y-2">
               <canvas
                 ref={brushPreviewRef}
-                width={260}
-                height={48}
-                className="w-full h-[48px] rounded border border-[var(--ps-border-subtle)]"
+                width={276}
+                height={52}
+                className="w-full h-[52px] rounded border border-[var(--ps-border-subtle)]"
               />
-              <div className="grid grid-cols-3 gap-1">
-                {BRUSH_PRESETS.map((p) => (
+              {onOpenBrushStudio && (
+                <button
+                  type="button"
+                  onClick={onOpenBrushStudio}
+                  className="w-full py-1.5 rounded bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-white text-[10.5px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Paintbrush className="w-3.5 h-3.5" /> Open Brush Studio &amp; Creator (F5)
+                </button>
+              )}
+              <div className="grid grid-cols-2 gap-1 max-h-[118px] overflow-y-auto pr-0.5">
+                {[...customBrushes, ...BRUSH_PRESETS].map((p) => (
                   <button
                     key={p.id}
                     type="button"
-                    onClick={() => onChangeBrush(p.settings)}
-                    className={`px-1.5 py-1 rounded text-[10px] truncate cursor-pointer ${
-                      brush.tipShape === p.settings.tipShape
-                        ? 'bg-[var(--ps-accent)] text-white'
+                    onClick={() => onChangeBrush(createDefaultBrushSettings({ ...p.settings, presetId: p.id }))}
+                    className={`px-1.5 py-1 rounded text-[10px] truncate text-left cursor-pointer ${
+                      brush.presetId === p.id
+                        ? 'bg-[var(--ps-accent)] text-white font-medium'
                         : 'bg-[var(--ps-bg-control)] hover:bg-[var(--ps-bg-control-hover)]'
                     }`}
                   >
@@ -972,14 +1357,19 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
 
   const renderLayersSection = () => {
     const collapsed = Boolean(workspaceLayout.collapsedSections['layers-history']);
+    const customHeight = workspaceLayout.sectionHeights?.['layers-history'];
     return (
       <section
         key="layers-history"
+        ref={(el) => {
+          sectionRefs.current['layers-history'] = el;
+        }}
         data-section-id="layers-history"
         data-drag-over={dragOverId === 'layers-history'}
+        style={!collapsed && customHeight ? { height: `${customHeight}px` } : undefined}
         {...dockDragHandlers('layers-history')}
-        className={`shoal-dock-card flex flex-col border-b border-[var(--ps-border)] ${
-          collapsed ? 'shrink-0' : 'flex-1 min-h-[200px]'
+        className={`shoal-dock-card flex flex-col border-b border-[var(--ps-border)] overflow-hidden ${
+          collapsed ? 'shrink-0' : customHeight ? 'shrink-0' : 'flex-1 min-h-[200px]'
         }`}
       >
         <div
@@ -1131,19 +1521,56 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
 
                     <button
                       type="button"
-                      onClick={() => onSelectLayer(layer.id)}
+                      onClick={() => {
+                        onSelectLayer(layer.id);
+                        if (layer.type === 'adjustment') onChangeMidTab('properties');
+                      }}
                       className={`flex-1 flex items-center gap-2 min-w-0 text-left cursor-pointer ${
-                        layer.clippingMask ? 'pl-2.5' : ''
-                      }`}
+                        layer.parentId ? 'pl-4' : ''
+                      } ${layer.clippingMask ? 'pl-2.5' : ''}`}
                     >
+                      {layer.type === 'group' && (
+                        <span
+                          role="button"
+                          tabIndex={0}
+                          aria-label={layer.expanded === false ? `Expand group ${layer.name}` : `Collapse group ${layer.name}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onUpdateLayer(layer.id, { expanded: layer.expanded === false });
+                          }}
+                          className="p-0.5 text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] shrink-0 -ml-1"
+                        >
+                          {layer.expanded === false ? (
+                            <ChevronRight className="w-3 h-3" />
+                          ) : (
+                            <ChevronDown className="w-3 h-3" />
+                          )}
+                        </span>
+                      )}
                       {layer.clippingMask && (
                         <CornerDownRight
                           className="w-3 h-3 text-[var(--ps-accent-bright)] shrink-0 -ml-1"
                           aria-label="Clipped to layer below"
                         />
                       )}
-                      <div className="w-9 h-7 rounded-[2px] border border-[var(--ps-border-subtle)] ps-checkerboard overflow-hidden flex items-center justify-center shrink-0">
-                        {layer.thumbnail ? (
+                      <div
+                        className={`w-9 h-7 rounded-[2px] border border-[var(--ps-border-subtle)] overflow-hidden flex items-center justify-center shrink-0 ${
+                          layer.type === 'adjustment'
+                            ? 'bg-gradient-to-br from-[#38bdf8]/25 to-[#0ea5e9]/10'
+                            : layer.type === 'group'
+                              ? 'bg-[var(--ps-bg-control)]'
+                              : 'ps-checkerboard'
+                        }`}
+                      >
+                        {layer.type === 'adjustment' ? (
+                          <Contrast className="w-3.5 h-3.5 text-[var(--ps-accent-bright)]" />
+                        ) : layer.type === 'group' ? (
+                          layer.expanded === false ? (
+                            <Folder className="w-3.5 h-3.5 text-amber-400" />
+                          ) : (
+                            <FolderOpen className="w-3.5 h-3.5 text-amber-400" />
+                          )
+                        ) : layer.thumbnail ? (
                           <img src={layer.thumbnail} alt="" className="w-full h-full object-contain" />
                         ) : layer.type === 'text' ? (
                           <TypeIcon className="w-3.5 h-3.5 text-[#111]" />
@@ -1183,7 +1610,11 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
                           )}
                         </div>
                         <div className="text-[10px] text-[var(--ps-text-muted)] flex items-center gap-1">
-                          <span className="capitalize">{layer.type}</span>
+                          <span className="capitalize">
+                            {layer.type === 'adjustment' && layer.adjustment
+                              ? ADJUSTMENT_LABELS[layer.adjustment.kind]
+                              : layer.type}
+                          </span>
                           <span aria-hidden="true">·</span>
                           <span className="font-mono-num">{layer.opacity}%</span>
                           {layer.blendMode !== 'normal' && (
@@ -1209,24 +1640,77 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
               })}
             </div>
 
-            {/* Bottom Layers Action Bar */}
-            <div className="h-8 bg-[var(--ps-bg-panel-header)] border-t border-[var(--ps-border)] flex items-center justify-between px-2 shrink-0">
+            {/* Bottom Layers Action Bar (with New Adjustment Layer & New Group Folder) */}
+            <div className="relative h-8 bg-[var(--ps-bg-panel-header)] border-t border-[var(--ps-border)] flex items-center justify-between px-1.5 shrink-0">
+              {showAdjMenu && onAddAdjustmentLayer && (
+                <div
+                  role="menu"
+                  aria-label="New Adjustment Layer"
+                  className="absolute bottom-9 left-2 z-50 w-48 py-1 rounded-lg bg-[var(--ps-bg-panel)] border border-[var(--ps-border)] shadow-2xl"
+                >
+                  <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--ps-text-dim)] border-b border-[var(--ps-border)]">
+                    New Adjustment Layer
+                  </div>
+                  {ALL_ADJUSTMENT_KINDS.map((kind) => (
+                    <button
+                      key={kind}
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        onAddAdjustmentLayer(kind);
+                        onChangeMidTab('properties');
+                        setShowAdjMenu(false);
+                      }}
+                      className="w-full px-2.5 py-1.5 text-left text-[11px] text-[var(--ps-text)] hover:bg-[var(--ps-accent)] hover:text-white cursor-pointer flex items-center gap-2"
+                    >
+                      <Contrast className="w-3 h-3 opacity-75 shrink-0" />
+                      <span>{ADJUSTMENT_LABELS[kind]}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
               <div className="flex items-center gap-0.5">
                 <button
                   type="button"
                   aria-label="New Raster Layer"
                   title="New Raster Layer"
                   onClick={onAddLayer}
-                  className="p-1.5 rounded hover:bg-[var(--ps-bg-control)] text-[var(--ps-text)] cursor-pointer"
+                  className="p-1 rounded hover:bg-[var(--ps-bg-control)] text-[var(--ps-text)] cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
                 </button>
+                {onAddAdjustmentLayer && (
+                  <button
+                    type="button"
+                    aria-label="New Adjustment Layer"
+                    title="New Non-Destructive Adjustment Layer"
+                    onClick={() => setShowAdjMenu((v) => !v)}
+                    className={`p-1 rounded cursor-pointer ${
+                      showAdjMenu
+                        ? 'bg-[var(--ps-accent)] text-white'
+                        : 'hover:bg-[var(--ps-bg-control)] text-[var(--ps-accent-bright)]'
+                    }`}
+                  >
+                    <Contrast className="w-3.5 h-3.5" />
+                  </button>
+                )}
+                {onAddLayerGroup && (
+                  <button
+                    type="button"
+                    aria-label="New Layer Group"
+                    title="New Layer Group / Folder (Ctrl+G)"
+                    onClick={onAddLayerGroup}
+                    className="p-1 rounded hover:bg-[var(--ps-bg-control)] text-[var(--ps-text-muted)] hover:text-amber-400 cursor-pointer"
+                  >
+                    <FolderPlus className="w-3.5 h-3.5" />
+                  </button>
+                )}
                 <button
                   type="button"
                   aria-label="New Vector Layer"
                   title="New Vector Layer"
                   onClick={onAddVectorLayer}
-                  className="p-1.5 rounded hover:bg-[var(--ps-bg-control)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
+                  className="p-1 rounded hover:bg-[var(--ps-bg-control)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
                 >
                   <PenTool className="w-3.5 h-3.5" />
                 </button>
@@ -1235,7 +1719,7 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
                   aria-label="New Type Layer"
                   title="New Type Layer"
                   onClick={onAddTextLayer}
-                  className="p-1.5 rounded hover:bg-[var(--ps-bg-control)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
+                  className="p-1 rounded hover:bg-[var(--ps-bg-control)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
                 >
                   <TypeIcon className="w-3.5 h-3.5" />
                 </button>
@@ -1244,7 +1728,7 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
                   aria-label="Add or Toggle Layer Mask"
                   title="Add / Edit Layer Mask"
                   onClick={() => activeLayer && onAddOrToggleLayerMask(activeLayer.id)}
-                  className={`p-1.5 rounded cursor-pointer ${
+                  className={`p-1 rounded cursor-pointer ${
                     activeLayer?.maskEnabled
                       ? 'bg-[var(--ps-accent-soft)] text-[#31A8FF]'
                       : 'hover:bg-[var(--ps-bg-control)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
@@ -1257,7 +1741,7 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
                   aria-label="Duplicate Active Layer"
                   title="Duplicate Layer (Ctrl+J)"
                   onClick={onDuplicateLayer}
-                  className="p-1.5 rounded hover:bg-[var(--ps-bg-control)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
+                  className="p-1 rounded hover:bg-[var(--ps-bg-control)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
                 >
                   <Copy className="w-3.5 h-3.5" />
                 </button>
@@ -1266,7 +1750,7 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
                   aria-label="Merge Active Layer Down"
                   title="Merge Down (Ctrl+E)"
                   onClick={onMergeDown}
-                  className="p-1.5 rounded hover:bg-[var(--ps-bg-control)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
+                  className="p-1 rounded hover:bg-[var(--ps-bg-control)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
                 >
                   <Merge className="w-3.5 h-3.5" />
                 </button>
@@ -1526,17 +2010,37 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
     'layers-history': renderLayersSection,
   };
 
-  const dockOnLeft = workspaceLayout.inspectorSide === 'left';
-
   return (
     <aside
       aria-label="Studio docked panels"
+      data-testid="studio-panels-sidebar"
+      style={{ width: `${sidebarWidth}px` }}
       className={`${
         open ? `fixed inset-y-8 ${dockOnLeft ? 'left-0' : 'right-0'} flex z-40 shadow-2xl` : 'hidden'
-      } lg:static lg:flex lg:shadow-none w-[312px] bg-[var(--ps-bg-panel)] ${
+      } lg:relative lg:flex lg:shadow-none bg-[var(--ps-bg-panel)] ${
         dockOnLeft ? 'border-r' : 'border-l'
       } border-[var(--ps-border)] flex-col shrink-0 overflow-hidden text-[11px]`}
     >
+      {/* Horizontal Edge-Drag Sidebar Resizer */}
+      {onResizeInspectorWidth && (
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize studio panels sidebar"
+          data-testid="inspector-resizer"
+          title="Drag edge to resize studio panels · Double-click to reset"
+          onPointerDown={handleSidebarResizeDown}
+          onDoubleClick={() => onResizeInspectorWidth(DEFAULT_INSPECTOR_WIDTH)}
+          className={`hidden lg:block absolute top-0 bottom-0 w-[6px] cursor-col-resize z-30 transition-colors ${
+            dockOnLeft ? '-right-[3px]' : '-left-[3px]'
+          } ${
+            resizingSidebar
+              ? 'bg-[var(--ps-accent-bright)]/80'
+              : 'bg-transparent hover:bg-[var(--ps-accent-bright)]/50'
+          }`}
+        />
+      )}
+
       {/* Mobile Drawer Close Header */}
       <div className="lg:hidden flex items-center justify-between px-3 py-1.5 bg-[var(--ps-bg-panel-header)] border-b border-[var(--ps-border)]">
         <span className="font-semibold text-[11px]">Panels</span>
@@ -1588,7 +2092,29 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
           </button>
         </div>
       ) : (
-        visibleSections.map((sectionId) => sectionRenderers[sectionId]())
+        visibleSections.map((sectionId, idx) => (
+          <React.Fragment key={sectionId}>
+            {sectionRenderers[sectionId]()}
+            {onResizeSectionHeight &&
+              idx < visibleSections.length - 1 &&
+              !workspaceLayout.collapsedSections[sectionId] && (
+                <div
+                  role="separator"
+                  aria-orientation="horizontal"
+                  aria-label={`Resize ${DOCK_SECTION_LABELS[sectionId]} height`}
+                  data-testid={`section-resizer-${sectionId}`}
+                  title="Drag to resize panel height · Double-click to reset"
+                  onPointerDown={(e) => handleSectionResizeDown(e, sectionId)}
+                  onDoubleClick={() => onResizeSectionHeight(sectionId, undefined)}
+                  className={`h-[5px] -my-[2px] cursor-row-resize z-20 shrink-0 transition-colors ${
+                    resizingSectionId === sectionId
+                      ? 'bg-[var(--ps-accent-bright)]/80'
+                      : 'bg-transparent hover:bg-[var(--ps-accent-bright)]/50'
+                  }`}
+                />
+              )}
+          </React.Fragment>
+        ))
       )}
     </aside>
   );

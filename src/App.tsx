@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
+  AdjustmentKind,
   AuthUser,
   BrushSettings,
   CloudProjectSummary,
@@ -27,9 +28,9 @@ import {
   deserializeLayers,
   drawSingleLayer,
   generateLayerThumbnail,
-  serializeLayers,
 } from './engine/compositor';
 import type { ChannelVisibility } from './engine/compositor';
+import { ADJUSTMENT_LABELS, ALL_ADJUSTMENT_KINDS, createDefaultAdjustmentData } from './engine/adjustments';
 import {
   applyBrightnessContrast,
   applyFindEdges,
@@ -37,7 +38,8 @@ import {
   applyInvert,
   applySepia,
 } from './engine/filters';
-import { drawBrushDab, drawBrushSegment } from './engine/brush';
+import { BRUSH_PRESETS, createDefaultBrushSettings, drawBrushDab, drawBrushSegment } from './engine/brush';
+import type { BrushPreset } from './engine/brush';
 import { exportDocumentToPsd, importPsdFromBuffer } from './engine/psd';
 import {
   ACCEPTED_IMPORT_EXTENSIONS,
@@ -62,6 +64,9 @@ import {
   reorderDockSection,
   resetWorkspaceLayout,
   sanitizeWorkspaceLayout,
+  setInspectorWidthState,
+  setSectionHeightState,
+  setToolbarWidthState,
   swapWorkspaceSides,
   toggleSectionCollapsed,
   toggleSectionHidden,
@@ -107,6 +112,7 @@ import type { AnchorPosition } from './components/ResizeModal';
 import { ContextMenu } from './components/ContextMenu';
 import type { ContextMenuItem, ContextMenuState } from './components/ContextMenu';
 import { VectorTraceModal } from './components/VectorTraceModal';
+import { BrushStudioModal } from './components/BrushStudioModal';
 import { CommandPaletteModal, type CommandPaletteItem } from './components/CommandPaletteModal';
 import {
   CloudModal,
@@ -127,7 +133,7 @@ function uid(prefix: string): string {
 
 function createInitialLayers(width: number, height: number): Layer[] {
   const bgCanvas = createOffscreenCanvas(width, height);
-  const bgCtx = bgCanvas.getContext('2d');
+  const bgCtx = bgCanvas.getContext('2d', { willReadFrequently: true });
   if (bgCtx) {
     const grad = bgCtx.createLinearGradient(0, 0, width, height);
     grad.addColorStop(0, '#1e293b');
@@ -374,20 +380,17 @@ export function App() {
     });
   }, []);
   const [bgColor, setBgColor] = useState('#111827');
-  const [brush, setBrush] = useState<BrushSettings>({
-    size: 32,
-    hardness: 40,
-    opacity: 90,
-    flow: 85,
-    spacing: 15,
-    smoothing: 25,
-    angle: 0,
-    roundness: 100,
-    scatter: 0,
-    sizeJitter: 0,
-    opacityJitter: 0,
-    tipShape: 'soft',
-  });
+  const [brush, setBrush] = useState<BrushSettings>(() => createDefaultBrushSettings());
+  const [customBrushes, setCustomBrushes] = useState<BrushPreset[]>(() =>
+    readStoredJson<BrushPreset[]>('shoal_custom_brushes', []),
+  );
+  useEffect(() => {
+    try {
+      localStorage.setItem('shoal_custom_brushes', JSON.stringify(customBrushes));
+    } catch {
+      // ignore storage quota
+    }
+  }, [customBrushes]);
   const [tabletSettings, setTabletSettings] = useState<TabletSettings>(() => ({
     ...DEFAULT_TABLET_SETTINGS,
     ...readStoredJson<Partial<TabletSettings>>('ps_tablet', {}),
@@ -447,6 +450,7 @@ export function App() {
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [activeFilterModal, setActiveFilterModal] = useState<FilterDialogType | null>(null);
   const [showCommandPalette, setShowCommandPalette] = useState(false);
+  const [showBrushStudio, setShowBrushStudio] = useState(false);
   const [showCameraRawModal, setShowCameraRawModal] = useState(false);
   const [showCurvesModal, setShowCurvesModal] = useState(false);
   const [showLiquifyModal, setShowLiquifyModal] = useState(false);
@@ -480,6 +484,7 @@ export function App() {
   const refInputRef = useRef<HTMLInputElement>(null);
   const displayCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const clipboardCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const historyLayersPoolRef = useRef<Map<string, Layer[]>>(new Map());
   const layersRef = useRef<Layer[]>(layers);
   layersRef.current = layers;
 
@@ -535,25 +540,44 @@ export function App() {
     setPan({ x: 0, y: 0 });
   }, []);
 
+  const cloneLayersForHistory = useCallback((sourceLayers: Layer[]): Layer[] => {
+    return sourceLayers.map((l) => ({
+      ...l,
+      canvas: cloneCanvas(l.canvas),
+      maskCanvas: l.maskCanvas ? cloneCanvas(l.maskCanvas) : undefined,
+      vectorShapes: l.vectorShapes ? JSON.parse(JSON.stringify(l.vectorShapes)) : undefined,
+      textData: l.textData ? { ...l.textData } : undefined,
+      adjustment: l.adjustment ? { ...l.adjustment } : undefined,
+      effects: JSON.parse(JSON.stringify(l.effects)),
+    }));
+  }, []);
+
+  // Zero-freeze in-memory GPU canvas snapshot history (avoids synchronous PNG toDataURL after every stroke)
   const pushHistory = useCallback(
     (label: string, targetLayers: Layer[], w: number, h: number, activeId: string) => {
+      const snapId = uid('hist');
+      historyLayersPoolRef.current.set(snapId, cloneLayersForHistory(targetLayers));
       const snap: HistorySnapshot = {
-        id: uid('hist'),
+        id: snapId,
         label,
         timestamp: Date.now(),
         width: w,
         height: h,
         activeLayerId: activeId,
-        layers: serializeLayers(targetLayers),
+        layers: [],
       };
       setHistory((prev) => {
         const sliced = prev.slice(0, historyIndex + 1);
         const next = [...sliced, snap].slice(-MAX_HISTORY);
+        const keepIds = new Set(next.map((s) => s.id));
+        for (const id of historyLayersPoolRef.current.keys()) {
+          if (!keepIds.has(id)) historyLayersPoolRef.current.delete(id);
+        }
         setHistoryIndex(next.length - 1);
         return next;
       });
     },
-    [historyIndex],
+    [historyIndex, cloneLayersForHistory],
   );
 
   // Load high-res coastal pavilion starter into Background layer
@@ -564,7 +588,7 @@ export function App() {
       setLayers((prev) => {
         const next = prev.map((l) => {
           if (l.id !== 'lyr_background') return l;
-          const ctx = l.canvas.getContext('2d');
+          const ctx = l.canvas.getContext('2d', { willReadFrequently: true });
           if (ctx) {
             ctx.clearRect(0, 0, l.width, l.height);
             const scale = Math.max(l.width / img.width, l.height / img.height);
@@ -574,15 +598,18 @@ export function App() {
           }
           return { ...l, thumbnail: generateLayerThumbnail(l, 1280, 720) };
         });
+        const initId = uid('hist');
+        historyLayersPoolRef.current.clear();
+        historyLayersPoolRef.current.set(initId, cloneLayersForHistory(next));
         setHistory([
           {
-            id: uid('hist'),
+            id: initId,
             label: 'Open Coastal_Pavilion.psd',
             timestamp: Date.now(),
             width: 1280,
             height: 720,
             activeLayerId: 'lyr_retouch_paint',
-            layers: serializeLayers(next),
+            layers: [],
           },
         ]);
         setHistoryIndex(0);
@@ -591,7 +618,7 @@ export function App() {
       setCompositeTrigger((c) => c + 1);
     };
     img.src = samplePavilionUrl;
-  }, [fitCanvasToViewport]);
+  }, [fitCanvasToViewport, cloneLayersForHistory]);
 
   // Load offline local vault list on mount
   const refreshOfflineList = useCallback(async () => {
@@ -849,6 +876,80 @@ export function App() {
     pushHistory(`New ${newLayer.name}`, next, docWidth, docHeight, newLayer.id);
     showToast('Added Vector Layer — drag on canvas to draw shapes');
   }, [docWidth, docHeight, pushHistory, showToast]);
+
+  const addAdjustmentLayer = useCallback(
+    (kind: AdjustmentKind) => {
+      const label = ADJUSTMENT_LABELS[kind];
+      const newLayer: Layer = {
+        id: uid('lyr_adj'),
+        name: label,
+        type: 'adjustment',
+        visible: true,
+        locked: false,
+        opacity: 100,
+        fillOpacity: 100,
+        blendMode: 'normal',
+        x: 0,
+        y: 0,
+        width: docWidth,
+        height: docHeight,
+        canvas: createOffscreenCanvas(1, 1),
+        maskEnabled: false,
+        adjustment: createDefaultAdjustmentData(kind),
+        effects: createDefaultLayerEffects(),
+      };
+      const activeIdx = layersRef.current.findIndex((l) => l.id === activeLayerId);
+      const next = [...layersRef.current];
+      next.splice(activeIdx >= 0 ? activeIdx : 0, 0, newLayer);
+      setLayers(next);
+      setActiveLayerId(newLayer.id);
+      setEditingMask(false);
+      setMidTab('properties');
+      setShowRightPanel(true);
+      setCompositeTrigger((c) => c + 1);
+      pushHistory(`Add ${label} Adjustment`, next, docWidth, docHeight, newLayer.id);
+      showToast(`Added live ${label} Adjustment Layer`);
+    },
+    [activeLayerId, docWidth, docHeight, pushHistory, showToast],
+  );
+
+  const addLayerGroup = useCallback(() => {
+    const groupCount = layersRef.current.filter((l) => l.type === 'group').length + 1;
+    const groupId = uid('grp');
+    const groupLayer: Layer = {
+      id: groupId,
+      name: `Group ${groupCount}`,
+      type: 'group',
+      visible: true,
+      locked: false,
+      opacity: 100,
+      fillOpacity: 100,
+      blendMode: 'normal',
+      x: 0,
+      y: 0,
+      width: docWidth,
+      height: docHeight,
+      canvas: createOffscreenCanvas(1, 1),
+      maskEnabled: false,
+      expanded: true,
+      effects: createDefaultLayerEffects(),
+    };
+    const activeIdx = layersRef.current.findIndex((l) => l.id === activeLayerId);
+    const active = activeIdx >= 0 ? layersRef.current[activeIdx] : null;
+    let next: Layer[];
+    if (active && active.type !== 'group' && !active.parentId) {
+      next = layersRef.current.map((l) => (l.id === active.id ? { ...l, parentId: groupId } : l));
+      next.splice(activeIdx, 0, groupLayer);
+    } else {
+      next = [groupLayer, ...layersRef.current];
+    }
+    setLayers(next);
+    setActiveLayerId(groupId);
+    setEditingMask(false);
+    setCompositeTrigger((c) => c + 1);
+    pushHistory(`New ${groupLayer.name}`, next, docWidth, docHeight, groupId);
+    showToast(`Created ${groupLayer.name}`);
+  }, [activeLayerId, docWidth, docHeight, pushHistory, showToast]);
 
   const addOrToggleLayerMask = useCallback(
     (layerId: string) => {
@@ -1124,9 +1225,20 @@ export function App() {
               ...s,
               anchors: s.anchors.map((a) => {
                 const p = transformPoint(a.x, a.y, cx, cy, freeTransform);
-                const hIn = a.handleIn ? transformPoint(a.handleIn.x, a.handleIn.y, cx, cy, freeTransform) : undefined;
-                const hOut = a.handleOut ? transformPoint(a.handleOut.x, a.handleOut.y, cx, cy, freeTransform) : undefined;
-                return { x: p.x, y: p.y, handleIn: hIn, handleOut: hOut };
+                const cp1 =
+                  a.cp1x !== undefined && a.cp1y !== undefined
+                    ? transformPoint(a.cp1x, a.cp1y, cx, cy, freeTransform)
+                    : undefined;
+                const cp2 =
+                  a.cp2x !== undefined && a.cp2y !== undefined
+                    ? transformPoint(a.cp2x, a.cp2y, cx, cy, freeTransform)
+                    : undefined;
+                return {
+                  x: p.x,
+                  y: p.y,
+                  ...(cp1 ? { cp1x: cp1.x, cp1y: cp1.y } : {}),
+                  ...(cp2 ? { cp2x: cp2.x, cp2y: cp2.y } : {}),
+                };
               }),
             };
           }
@@ -1401,12 +1513,15 @@ export function App() {
     showToast('Flattened all visible layers');
   }, [docWidth, docHeight, pushHistory, showToast]);
 
-  // History Jump / Undo / Redo
+  // History Jump / Undo / Redo (instant in-memory canvas pool with serialized fallback)
   const jumpToHistory = useCallback(
     async (index: number) => {
       if (index < 0 || index >= history.length) return;
       const snap = history[index];
-      const restored = await deserializeLayers(snap.layers, snap.width, snap.height);
+      const cached = historyLayersPoolRef.current.get(snap.id);
+      const restored = cached
+        ? cloneLayersForHistory(cached)
+        : await deserializeLayers(snap.layers, snap.width, snap.height);
       setDocWidth(snap.width);
       setDocHeight(snap.height);
       setLayers(restored);
@@ -1414,7 +1529,7 @@ export function App() {
       setHistoryIndex(index);
       setCompositeTrigger((c) => c + 1);
     },
-    [history],
+    [history, cloneLayersForHistory],
   );
 
   const handleUndo = useCallback(() => {
@@ -1457,7 +1572,7 @@ export function App() {
     (type: FilterDialogType, params: FilterParams, title: string) => {
       const target = getTargetRasterLayer();
       if (!target) return;
-      const ctx = target.canvas.getContext('2d');
+      const ctx = target.canvas.getContext('2d', { willReadFrequently: true });
       if (!ctx) return;
       const img = ctx.getImageData(0, 0, target.canvas.width, target.canvas.height);
       const processed = runFilterOnPixels(type, img.data, target.canvas.width, target.canvas.height, params);
@@ -1478,7 +1593,7 @@ export function App() {
     (kind: 'invert' | 'grayscale' | 'sepia' | 'find-edges' | 'auto-contrast') => {
       const target = getTargetRasterLayer();
       if (!target) return;
-      const ctx = target.canvas.getContext('2d');
+      const ctx = target.canvas.getContext('2d', { willReadFrequently: true });
       if (!ctx) return;
       const img = ctx.getImageData(0, 0, target.canvas.width, target.canvas.height);
       let out: Uint8ClampedArray;
@@ -1503,7 +1618,7 @@ export function App() {
     (params: CameraRawParams) => {
       const target = getTargetRasterLayer();
       if (!target) return;
-      const ctx = target.canvas.getContext('2d');
+      const ctx = target.canvas.getContext('2d', { willReadFrequently: true });
       if (!ctx) return;
       const img = ctx.getImageData(0, 0, target.canvas.width, target.canvas.height);
       const processed = applyCameraRaw(img.data, target.canvas.width, target.canvas.height, params);
@@ -1524,7 +1639,7 @@ export function App() {
     (curveState: CurvesState) => {
       const target = getTargetRasterLayer();
       if (!target) return;
-      const ctx = target.canvas.getContext('2d');
+      const ctx = target.canvas.getContext('2d', { willReadFrequently: true });
       if (!ctx) return;
       const img = ctx.getImageData(0, 0, target.canvas.width, target.canvas.height);
       const processed = applyCurves(img.data, curveState);
@@ -1572,12 +1687,12 @@ export function App() {
     }
     const w = target.canvas.width;
     const h = target.canvas.height;
-    const ctx = target.canvas.getContext('2d');
+    const ctx = target.canvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) return;
 
     // Rasterize selection path into a binary mask
     const maskCanvas = createOffscreenCanvas(w, h);
-    const mctx = maskCanvas.getContext('2d');
+    const mctx = maskCanvas.getContext('2d', { willReadFrequently: true });
     if (!mctx) return;
     mctx.save();
     applySelectionClip(mctx, selection, target.x, target.y);
@@ -2753,6 +2868,13 @@ export function App() {
         return;
       }
 
+      // Ctrl+G creates a Layer Group (Photoshop shortcut; Alt+Ctrl+G stays Clipping Mask)
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'g') {
+        e.preventDefault();
+        addLayerGroup();
+        return;
+      }
+
       // 1-9 / 0 Photoshop Opacity Keys (no modifiers)
       if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && /^[0-9]$/.test(e.key)) {
         e.preventDefault();
@@ -2832,6 +2954,8 @@ export function App() {
         setShowExportModal(true);
       } else if (matched.action === 'ui:command-palette') {
         setShowCommandPalette((v) => !v);
+      } else if (matched.action === 'ui:brush-studio') {
+        setShowBrushStudio((v) => !v);
       } else if (matched.action === 'layer:new') {
         addRasterLayer();
       } else if (matched.action === 'layer:duplicate') {
@@ -2897,12 +3021,14 @@ export function App() {
     updateLayer,
     handleSaveOffline,
     addRasterLayer,
+    addLayerGroup,
     duplicateActiveLayer,
     mergeDown,
     toggleActiveAlphaLock,
     toggleActiveClippingMask,
     applyQuickFilter,
     fitCanvasToViewport,
+    setFgColor,
     showToast,
   ]);
 
@@ -2936,6 +3062,18 @@ export function App() {
   const commandPaletteItems = useMemo<CommandPaletteItem[]>(() => {
     const items: CommandPaletteItem[] = [
       // Core Studio & Filters
+      { id: 'cmd-brush-studio', label: 'Brush Studio & Custom Brush Creator', category: 'Brush', shortcut: 'F5', keywords: 'oil watercolor bristle rake wet paint grain tip creator custom', run: () => setShowBrushStudio(true) },
+      ...BRUSH_PRESETS.slice(0, 10).map((bp) => ({
+        id: `cmd-brush-${bp.id}`,
+        label: `Brush: ${bp.name}`,
+        category: 'Brush',
+        keywords: `${bp.category} ${bp.description}`,
+        run: () => {
+          setActiveTool('brush');
+          setBrush(createDefaultBrushSettings({ ...bp.settings, presetId: bp.id }));
+          showToast(`Selected brush: ${bp.name}`);
+        },
+      })),
       { id: 'cmd-camera-raw', label: 'Camera Raw Filter Studio', category: 'Filter', shortcut: 'Shift+Ctrl+A', keywords: 'raw photo exposure temperature color grading', run: () => setShowCameraRawModal(true) },
       { id: 'cmd-curves', label: 'Tone Curves Adjustment', category: 'Adjust', shortcut: 'Ctrl+M', keywords: 'rgb spline contrast shadows highlights', run: () => setShowCurvesModal(true) },
       { id: 'cmd-liquify', label: 'Liquify Warp Studio', category: 'Filter', shortcut: 'Shift+Ctrl+X', keywords: 'push bloat pucker twirl warp', run: () => setShowLiquifyModal(true) },
@@ -2944,7 +3082,15 @@ export function App() {
       { id: 'cmd-ft', label: 'Free Transform', category: 'Edit', shortcut: 'Ctrl+T', keywords: 'scale rotate resize layer', run: startFreeTransform },
       { id: 'cmd-imgsize', label: 'Image Size (Resample)', category: 'Image', shortcut: 'Alt+Ctrl+I', keywords: 'dpi resolution resize width height', run: () => setResizeModalMode('image') },
       { id: 'cmd-canvassize', label: 'Canvas Size (Anchor Expand)', category: 'Image', shortcut: 'Alt+Ctrl+C', keywords: 'crop expand border', run: () => setResizeModalMode('canvas') },
-      // Artist Painting QoL
+      // Artist Painting QoL & Non-Destructive Layers
+      { id: 'cmd-layer-group', label: 'New Layer Group Folder', category: 'Layer', shortcut: 'Ctrl+G', keywords: 'folder organize group layers', run: addLayerGroup },
+      ...ALL_ADJUSTMENT_KINDS.map((kind) => ({
+        id: `cmd-adj-${kind}`,
+        label: `New Live Adjustment Layer: ${ADJUSTMENT_LABELS[kind]}`,
+        category: 'Adjust',
+        keywords: `non-destructive adjustment layer live ${kind}`,
+        run: () => addAdjustmentLayer(kind),
+      })),
       { id: 'cmd-alphalock', label: 'Toggle Layer Alpha Lock', category: 'Artist QoL', shortcut: '/', keywords: 'preserve transparency paint inside silhouette', run: toggleActiveAlphaLock },
       { id: 'cmd-clipmask', label: 'Create / Release Clipping Mask', category: 'Artist QoL', shortcut: 'Alt+Ctrl+G', keywords: 'clip layer mask beneath', run: toggleActiveClippingMask },
       { id: 'cmd-flipview', label: 'Flip Canvas View Horizontally (Non-Destructive)', category: 'Artist QoL', shortcut: 'Shift+H', keywords: 'mirror anatomy check painting', run: () => setViewFlipX((v) => !v) },
@@ -3005,6 +3151,8 @@ export function App() {
   }, [
     applyContentAwareFill,
     startFreeTransform,
+    addLayerGroup,
+    addAdjustmentLayer,
     toggleActiveAlphaLock,
     toggleActiveClippingMask,
     handleResetWorkspaceLayout,
@@ -3118,7 +3266,10 @@ export function App() {
     onOpenDocsHelp: () => setShowPrefsModal(true),
   };
 
-  const targetFilterLayer = getTargetRasterLayer();
+  const targetFilterLayer =
+    activeFilterModal || showCameraRawModal || showCurvesModal || showLiquifyModal
+      ? getTargetRasterLayer()
+      : null;
 
   return (
     <div className="h-screen w-screen flex flex-col overflow-hidden bg-[var(--ps-bg-app)] text-[var(--ps-text)]">
@@ -3165,7 +3316,9 @@ export function App() {
           locale={locale}
           activeTool={activeTool}
           brush={brush}
+          customBrushes={customBrushes}
           onChangeBrush={(patch) => setBrush((b) => ({ ...b, ...patch }))}
+          onOpenBrushStudio={() => setShowBrushStudio(true)}
           tabletSettings={tabletSettings}
           onChangeTabletSettings={(patch) => setTabletSettings((t) => ({ ...t, ...patch }))}
           liveStylusInfo={liveStylusInfo}
@@ -3233,6 +3386,8 @@ export function App() {
             fgColor={fgColor}
             bgColor={bgColor}
             dockSide={workspaceLayout.toolbarSide}
+            width={workspaceLayout.toolbarWidth}
+            onResizeWidth={(w) => setWorkspaceLayout((prev) => setToolbarWidthState(prev, w))}
             onSelectTool={setActiveTool}
             onToolContextMenu={handleToolContextMenu}
             onChangeFgColor={setFgColor}
@@ -3300,6 +3455,7 @@ export function App() {
           onToggleAlphaLock={toggleActiveAlphaLock}
           onOpenCameraRaw={() => setShowCameraRawModal(true)}
           onOpenCurves={() => setShowCurvesModal(true)}
+          onOpenBrushStudio={() => setShowBrushStudio(true)}
           onContentAwareFill={applyContentAwareFill}
           onFreeTransform={startFreeTransform}
           onOpenVectorTrace={() => setShowVectorTraceModal(true)}
@@ -3373,6 +3529,8 @@ export function App() {
             onToggleDockHidden={(id: DockSectionId) =>
               setWorkspaceLayout((w) => toggleSectionHidden(w, id))
             }
+            onResizeInspectorWidth={(w) => setWorkspaceLayout((prev) => setInspectorWidthState(prev, w))}
+            onResizeSectionHeight={(id, h) => setWorkspaceLayout((prev) => setSectionHeightState(prev, id, h))}
             onResetWorkspaceLayout={handleResetWorkspaceLayout}
             gradientPresetId={gradientPresetId}
             onSelectGradientPreset={(id) => {
@@ -3380,7 +3538,9 @@ export function App() {
               setActiveTool('gradient');
             }}
             brush={brush}
+            customBrushes={customBrushes}
             onChangeBrush={(patch) => setBrush((b) => ({ ...b, ...patch }))}
+            onOpenBrushStudio={() => setShowBrushStudio(true)}
             tabletSettings={tabletSettings}
             onChangeTabletSettings={(patch) => setTabletSettings((t) => ({ ...t, ...patch }))}
             layers={layers}
@@ -3397,6 +3557,8 @@ export function App() {
             onAddLayer={addRasterLayer}
             onAddVectorLayer={addVectorLayer}
             onAddTextLayer={() => placeTextLayer(Math.round(docWidth * 0.15), Math.round(docHeight * 0.2), 'Headline')}
+            onAddAdjustmentLayer={addAdjustmentLayer}
+            onAddLayerGroup={addLayerGroup}
             onDuplicateLayer={duplicateActiveLayer}
             onDeleteLayer={deleteLayer}
             onMoveLayerOrder={moveLayerOrder}
@@ -3489,6 +3651,27 @@ export function App() {
           sourceCanvas={targetFilterLayer.canvas}
           onApply={applyFilterDialog}
           onClose={() => setActiveFilterModal(null)}
+        />
+      )}
+
+      {/* Shoal Brush Studio & Creator Engine (F5) */}
+      {showBrushStudio && (
+        <BrushStudioModal
+          brush={brush}
+          fgColor={fgColor}
+          bgColor={bgColor}
+          customBrushes={customBrushes}
+          tabletSettings={tabletSettings}
+          onChangeBrush={(patch) => setBrush((b) => ({ ...b, ...patch }))}
+          onChangeTabletSettings={(patch) => setTabletSettings((t) => ({ ...t, ...patch }))}
+          onSaveCustomBrush={(preset) => setCustomBrushes((prev) => [preset, ...prev])}
+          onDeleteCustomBrush={(id) => {
+            setCustomBrushes((prev) => prev.filter((p) => p.id !== id));
+            showToast('Deleted custom brush');
+          }}
+          onImportCustomBrushes={(presets) => setCustomBrushes((prev) => [...presets, ...prev])}
+          onNotify={showToast}
+          onClose={() => setShowBrushStudio(false)}
         />
       )}
 
@@ -3632,7 +3815,7 @@ export function App() {
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-24 md:bottom-[82px] left-1/2 -translate-x-1/2 z-50 px-3.5 py-1.5 rounded-lg shoal-glass text-[12px] text-[var(--ps-text)] shadow-2xl pointer-events-none"
+          className="fixed bottom-28 md:bottom-[104px] left-1/2 -translate-x-1/2 z-50 px-3.5 py-1.5 rounded-lg shoal-glass text-[12px] text-[var(--ps-text)] shadow-2xl pointer-events-none"
         >
           {toast}
         </div>
