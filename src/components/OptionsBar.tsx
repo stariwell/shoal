@@ -1,0 +1,754 @@
+import React from 'react';
+import {
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
+  Check,
+  Eye,
+  EyeOff,
+  Maximize2,
+  Pen,
+  RotateCcw,
+  Sparkles,
+  Wand2,
+  X,
+} from 'lucide-react';
+import type {
+  BrushSettings,
+  FreeTransformState,
+  LocaleCode,
+  SymmetryMode,
+  ToolId,
+  TracingReferenceState,
+} from '../types/editor';
+import { BRUSH_PRESETS } from '../engine/brush';
+import { GRADIENT_PRESETS } from '../engine/color';
+import type { TabletSettings } from '../engine/tablet';
+import { getTranslations } from '../i18n/translations';
+
+export interface ShapeToolOptions {
+  fillEnabled: boolean;
+  fillColor: string;
+  strokeColor: string;
+  strokeWidth: number;
+  cornerRadius: number;
+  sides: number;
+}
+
+export interface TextToolOptions {
+  fontFamily: string;
+  fontSize: number;
+  fontWeight: '400' | '600' | '700';
+  fontStyle: 'normal' | 'italic';
+  align: 'left' | 'center' | 'right';
+}
+
+interface OptionsBarProps {
+  locale: LocaleCode;
+  activeTool: ToolId;
+  brush: BrushSettings;
+  onChangeBrush: (patch: Partial<BrushSettings>) => void;
+  tabletSettings: TabletSettings;
+  onChangeTabletSettings: (patch: Partial<TabletSettings>) => void;
+  liveStylusInfo: { active: boolean; pressure: number; tiltX: number; tiltY: number; pointerType: string };
+  symmetry: SymmetryMode;
+  onChangeSymmetry: (m: SymmetryMode) => void;
+  autoSelectLayer: boolean;
+  onToggleAutoSelectLayer: () => void;
+  sampleAllLayers: boolean;
+  onToggleSampleAllLayers: () => void;
+  editingMask: boolean;
+  onToggleEditingMask: () => void;
+  shapeOpts: ShapeToolOptions;
+  onChangeShapeOpts: (patch: Partial<ShapeToolOptions>) => void;
+  textOpts: TextToolOptions;
+  onChangeTextOpts: (patch: Partial<TextToolOptions>) => void;
+  tolerance: number;
+  onChangeTolerance: (v: number) => void;
+  gradientPresetId: string;
+  onChangeGradientPreset: (id: string) => void;
+  gradientRadial: boolean;
+  onToggleGradientRadial: () => void;
+  hasSelection: boolean;
+  onDeselect: () => void;
+  hasPendingCrop: boolean;
+  onApplyCrop: () => void;
+  onCancelCrop: () => void;
+  hasPendingPenPath: boolean;
+  onCommitPenPath: (closed: boolean) => void;
+  onCancelPenPath: () => void;
+  freeTransform: FreeTransformState | null;
+  onChangeFreeTransform: (patch: Partial<FreeTransformState>) => void;
+  onCommitFreeTransform: () => void;
+  onCancelFreeTransform: () => void;
+  tracingRef: TracingReferenceState;
+  onChangeTracingRef: (patch: Partial<TracingReferenceState>) => void;
+  onOpenVectorTrace: () => void;
+  onAlignLayer: (dir: 'left' | 'centerX' | 'right' | 'top' | 'centerY' | 'bottom') => void;
+  onZoomFit: () => void;
+  onZoom100: () => void;
+}
+
+const FONT_FAMILIES = [
+  'Plus Jakarta Sans',
+  'Georgia',
+  'Playfair Display',
+  'JetBrains Mono',
+  'Arial',
+  'Times New Roman',
+];
+
+export const OptionsBar: React.FC<OptionsBarProps> = ({
+  locale,
+  activeTool,
+  brush,
+  onChangeBrush,
+  tabletSettings,
+  onChangeTabletSettings,
+  liveStylusInfo,
+  symmetry,
+  onChangeSymmetry,
+  autoSelectLayer,
+  onToggleAutoSelectLayer,
+  sampleAllLayers,
+  onToggleSampleAllLayers,
+  editingMask,
+  onToggleEditingMask,
+  shapeOpts,
+  onChangeShapeOpts,
+  textOpts,
+  onChangeTextOpts,
+  tolerance,
+  onChangeTolerance,
+  gradientPresetId,
+  onChangeGradientPreset,
+  gradientRadial,
+  onToggleGradientRadial,
+  hasSelection,
+  onDeselect,
+  hasPendingCrop,
+  onApplyCrop,
+  onCancelCrop,
+  hasPendingPenPath,
+  onCommitPenPath,
+  onCancelPenPath,
+  freeTransform,
+  onChangeFreeTransform,
+  onCommitFreeTransform,
+  onCancelFreeTransform,
+  tracingRef,
+  onChangeTracingRef,
+  onOpenVectorTrace,
+  onAlignLayer,
+  onZoomFit,
+  onZoom100,
+}) => {
+  const t = getTranslations(locale);
+  const isBrushLike =
+    activeTool === 'brush' ||
+    activeTool === 'pencil' ||
+    activeTool === 'eraser' ||
+    activeTool === 'clone' ||
+    activeTool === 'healing' ||
+    activeTool === 'blur-tool' ||
+    activeTool === 'smudge' ||
+    activeTool === 'dodge' ||
+    activeTool === 'burn';
+
+  const isShapeLike =
+    activeTool === 'shape-rect' ||
+    activeTool === 'shape-ellipse' ||
+    activeTool === 'shape-line' ||
+    activeTool === 'shape-polygon' ||
+    activeTool === 'shape-splat' ||
+    activeTool === 'pen' ||
+    activeTool === 'path-select';
+
+  // Free Transform contextual options override the bar just like Adobe Photoshop
+  if (freeTransform) {
+    return (
+      <div
+        role="toolbar"
+        aria-label="Free Transform options bar"
+        className="h-9 bg-[var(--ps-bg-panel)] border-b border-[var(--ps-border)] flex items-center gap-3 px-3 text-[11px] overflow-x-auto shrink-0 z-30"
+      >
+        <span className="font-semibold text-[#31A8FF] whitespace-nowrap shrink-0 pr-2 border-r border-[var(--ps-border-subtle)]">
+          Free Transform (Ctrl+T)
+        </span>
+        <label className="flex items-center gap-1 whitespace-nowrap shrink-0">
+          <span className="text-[var(--ps-text-muted)]">W</span>
+          <input
+            type="number"
+            aria-label="Transform scale X percent"
+            min={5}
+            max={500}
+            value={Math.round(freeTransform.scaleX * 100)}
+            onChange={(e) => onChangeFreeTransform({ scaleX: Math.max(0.05, Number(e.target.value) / 100) })}
+            className="w-14 px-1.5 py-0.5 rounded bg-[var(--ps-bg-control)] border border-[var(--ps-border-subtle)] font-mono-num"
+          />
+          <span>%</span>
+        </label>
+        <label className="flex items-center gap-1 whitespace-nowrap shrink-0">
+          <span className="text-[var(--ps-text-muted)]">H</span>
+          <input
+            type="number"
+            aria-label="Transform scale Y percent"
+            min={5}
+            max={500}
+            value={Math.round(freeTransform.scaleY * 100)}
+            onChange={(e) => onChangeFreeTransform({ scaleY: Math.max(0.05, Number(e.target.value) / 100) })}
+            className="w-14 px-1.5 py-0.5 rounded bg-[var(--ps-bg-control)] border border-[var(--ps-border-subtle)] font-mono-num"
+          />
+          <span>%</span>
+        </label>
+        <label className="flex items-center gap-1 whitespace-nowrap shrink-0">
+          <span className="text-[var(--ps-text-muted)]">Angle</span>
+          <input
+            type="number"
+            aria-label="Transform rotation degrees"
+            min={-360}
+            max={360}
+            value={Math.round(freeTransform.rotationDeg)}
+            onChange={(e) => onChangeFreeTransform({ rotationDeg: Number(e.target.value) })}
+            className="w-14 px-1.5 py-0.5 rounded bg-[var(--ps-bg-control)] border border-[var(--ps-border-subtle)] font-mono-num"
+          />
+          <span>°</span>
+        </label>
+        <div className="flex items-center gap-1.5 ml-auto shrink-0">
+          <button
+            type="button"
+            onClick={onCommitFreeTransform}
+            className="flex items-center gap-1 px-2.5 py-1 rounded bg-[#1473e6] hover:bg-[#2680eb] text-white font-medium cursor-pointer"
+          >
+            <Check className="w-3.5 h-3.5" /> Commit (Enter)
+          </button>
+          <button
+            type="button"
+            onClick={onCancelFreeTransform}
+            className="flex items-center gap-1 px-2 py-1 rounded bg-[var(--ps-bg-control)] hover:bg-[var(--ps-bg-control-hover)] cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" /> Cancel (Esc)
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      role="toolbar"
+      aria-label="Tool options bar"
+      className="h-9 bg-[var(--ps-bg-panel)] border-b border-[var(--ps-border)] flex items-center gap-2.5 px-3 text-[11px] overflow-x-auto shrink-0 z-30"
+    >
+      <span className="font-semibold text-[var(--ps-text)] capitalize whitespace-nowrap shrink-0 pr-2 border-r border-[var(--ps-border-subtle)]">
+        {activeTool.replace(/-/g, ' ')}
+      </span>
+
+      {isBrushLike && (
+        <>
+          <label className="flex items-center gap-1 whitespace-nowrap shrink-0">
+            <span className="text-[var(--ps-text-muted)]">Tip</span>
+            <select
+              aria-label="Brush preset"
+              value={BRUSH_PRESETS.find((p) => p.settings.tipShape === brush.tipShape)?.id || 'soft-round'}
+              onChange={(e) => {
+                const preset = BRUSH_PRESETS.find((p) => p.id === e.target.value);
+                if (preset) onChangeBrush(preset.settings);
+              }}
+              className="bg-[var(--ps-bg-control)] border border-[var(--ps-border-subtle)] rounded px-1.5 py-0.5 text-[11px] text-[var(--ps-text)]"
+            >
+              {BRUSH_PRESETS.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="flex items-center gap-1 whitespace-nowrap shrink-0">
+            <span className="text-[var(--ps-text-muted)]">{t.common.size}</span>
+            <input
+              type="range"
+              aria-label="Brush size"
+              min={1}
+              max={200}
+              value={brush.size}
+              onChange={(e) => onChangeBrush({ size: Number(e.target.value) })}
+              className="w-16 ps-slider"
+            />
+            <span className="font-mono-num w-8 text-right">{brush.size}px</span>
+          </label>
+
+          <label className="flex items-center gap-1 whitespace-nowrap shrink-0">
+            <span className="text-[var(--ps-text-muted)]">{t.common.hardness}</span>
+            <input
+              type="range"
+              aria-label="Brush hardness"
+              min={0}
+              max={100}
+              value={brush.hardness}
+              onChange={(e) => onChangeBrush({ hardness: Number(e.target.value) })}
+              className="w-14 ps-slider"
+            />
+            <span className="font-mono-num w-7 text-right">{brush.hardness}%</span>
+          </label>
+
+          <label className="flex items-center gap-1 whitespace-nowrap shrink-0">
+            <span className="text-[var(--ps-text-muted)]">{t.common.opacity}</span>
+            <input
+              type="range"
+              aria-label="Brush opacity"
+              min={1}
+              max={100}
+              value={brush.opacity}
+              onChange={(e) => onChangeBrush({ opacity: Number(e.target.value) })}
+              className="w-14 ps-slider"
+            />
+            <span className="font-mono-num w-7 text-right">{brush.opacity}%</span>
+          </label>
+
+          <label className="hidden xl:flex items-center gap-1 whitespace-nowrap shrink-0">
+            <span className="text-[var(--ps-text-muted)]">{t.common.smoothing}</span>
+            <input
+              type="range"
+              aria-label="Brush smoothing"
+              min={0}
+              max={95}
+              value={brush.smoothing}
+              onChange={(e) => onChangeBrush({ smoothing: Number(e.target.value) })}
+              className="w-12 ps-slider"
+            />
+            <span className="font-mono-num w-7 text-right">{brush.smoothing}%</span>
+          </label>
+
+          {/* Drawing Tablet Pressure & Tilt Controls */}
+          <div className="flex items-center gap-1 pl-2 border-l border-[var(--ps-border-subtle)] shrink-0">
+            <button
+              type="button"
+              aria-pressed={tabletSettings.pressureSize}
+              title="Toggle Tablet Pen Pressure for Brush Size"
+              onClick={() => onChangeTabletSettings({ pressureSize: !tabletSettings.pressureSize })}
+              className={`flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] cursor-pointer whitespace-nowrap ${
+                tabletSettings.pressureSize ? 'bg-[var(--ps-accent)] text-white' : 'bg-[var(--ps-bg-control)] text-[var(--ps-text-muted)]'
+              }`}
+            >
+              <Pen className="w-3 h-3" /> Size
+            </button>
+            <button
+              type="button"
+              aria-pressed={tabletSettings.pressureOpacity}
+              title="Toggle Tablet Pen Pressure for Opacity"
+              onClick={() => onChangeTabletSettings({ pressureOpacity: !tabletSettings.pressureOpacity })}
+              className={`px-1.5 py-0.5 rounded text-[10px] cursor-pointer whitespace-nowrap ${
+                tabletSettings.pressureOpacity ? 'bg-[var(--ps-accent)] text-white' : 'bg-[var(--ps-bg-control)] text-[var(--ps-text-muted)]'
+              }`}
+            >
+              Opacity
+            </button>
+            <button
+              type="button"
+              aria-pressed={tabletSettings.tiltAngle}
+              title="Toggle Stylus Tilt Angle & Calligraphic Roundness"
+              onClick={() => onChangeTabletSettings({ tiltAngle: !tabletSettings.tiltAngle, tiltRoundness: !tabletSettings.tiltAngle })}
+              className={`px-1.5 py-0.5 rounded text-[10px] cursor-pointer whitespace-nowrap ${
+                tabletSettings.tiltAngle ? 'bg-[var(--ps-accent)] text-white' : 'bg-[var(--ps-bg-control)] text-[var(--ps-text-muted)]'
+              }`}
+            >
+              Tilt
+            </button>
+            {liveStylusInfo.pointerType === 'pen' && (
+              <span className="font-mono-num text-[10px] text-[#31A8FF] whitespace-nowrap px-1" data-testid="stylus-hud">
+                Pen {Math.round(liveStylusInfo.pressure * 100)}%
+              </span>
+            )}
+          </div>
+
+          {/* Symmetry Mirror Drawing Mode */}
+          <label className="hidden lg:flex items-center gap-1 pl-2 border-l border-[var(--ps-border-subtle)] whitespace-nowrap shrink-0">
+            <span className="text-[var(--ps-text-muted)]">Symmetry</span>
+            <select
+              aria-label="Symmetry mirror mode"
+              value={symmetry}
+              onChange={(e) => onChangeSymmetry(e.target.value as SymmetryMode)}
+              className="bg-[var(--ps-bg-control)] border border-[var(--ps-border-subtle)] rounded px-1.5 py-0.5 text-[11px]"
+            >
+              <option value="none">Off</option>
+              <option value="vertical">Vertical</option>
+              <option value="horizontal">Horizontal</option>
+              <option value="quad">Quad Mirror</option>
+              <option value="radial6">Radial 6-Fold</option>
+            </select>
+          </label>
+
+          {editingMask && (
+            <button
+              type="button"
+              onClick={onToggleEditingMask}
+              className="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/50 text-amber-300 text-[10px] font-medium whitespace-nowrap cursor-pointer"
+            >
+              Editing Layer Mask (Exit)
+            </button>
+          )}
+
+          {activeTool === 'clone' && (
+            <span className="text-[var(--ps-text-muted)] whitespace-nowrap shrink-0">
+              Alt+Click to sample source
+            </span>
+          )}
+        </>
+      )}
+
+      {activeTool === 'move' && (
+        <div className="flex items-center gap-2 whitespace-nowrap shrink-0">
+          <label className="flex items-center gap-1 cursor-pointer pr-2 border-r border-[var(--ps-border-subtle)]">
+            <input type="checkbox" checked={autoSelectLayer} onChange={onToggleAutoSelectLayer} />
+            <span>Auto-Select</span>
+          </label>
+          <span className="text-[var(--ps-text-muted)]">Align:</span>
+          {(['left', 'centerX', 'right', 'top', 'centerY', 'bottom'] as const).map((dir) => (
+            <button
+              key={dir}
+              type="button"
+              onClick={() => onAlignLayer(dir)}
+              className="px-2 py-0.5 rounded bg-[var(--ps-bg-control)] hover:bg-[var(--ps-bg-control-hover)] text-[var(--ps-text)] capitalize cursor-pointer"
+            >
+              {dir === 'centerX' ? 'Center H' : dir === 'centerY' ? 'Center V' : dir}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {isShapeLike && (
+        <>
+          <label className="flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={shapeOpts.fillEnabled}
+              onChange={(e) => onChangeShapeOpts({ fillEnabled: e.target.checked })}
+            />
+            <span className="text-[var(--ps-text-muted)]">Fill</span>
+            <input
+              type="color"
+              aria-label="Shape fill color"
+              value={shapeOpts.fillColor}
+              onChange={(e) => onChangeShapeOpts({ fillColor: e.target.value, fillEnabled: true })}
+              className="w-5 h-5 rounded border border-[var(--ps-border-subtle)] bg-transparent cursor-pointer"
+            />
+          </label>
+
+          <label className="flex items-center gap-1 whitespace-nowrap shrink-0">
+            <span className="text-[var(--ps-text-muted)]">Stroke</span>
+            <input
+              type="color"
+              aria-label="Shape stroke color"
+              value={shapeOpts.strokeColor}
+              onChange={(e) => onChangeShapeOpts({ strokeColor: e.target.value })}
+              className="w-5 h-5 rounded border border-[var(--ps-border-subtle)] bg-transparent cursor-pointer"
+            />
+            <input
+              type="number"
+              aria-label="Stroke width"
+              min={0}
+              max={60}
+              value={shapeOpts.strokeWidth}
+              onChange={(e) => onChangeShapeOpts({ strokeWidth: Math.max(0, Number(e.target.value)) })}
+              className="w-12 px-1.5 py-0.5 rounded bg-[var(--ps-bg-control)] border border-[var(--ps-border-subtle)] font-mono-num text-[var(--ps-text)]"
+            />
+            <span>px</span>
+          </label>
+
+          {activeTool === 'shape-rect' && (
+            <label className="flex items-center gap-1 whitespace-nowrap shrink-0">
+              <span className="text-[var(--ps-text-muted)]">Radius</span>
+              <input
+                type="number"
+                aria-label="Corner radius"
+                min={0}
+                max={200}
+                value={shapeOpts.cornerRadius}
+                onChange={(e) => onChangeShapeOpts({ cornerRadius: Math.max(0, Number(e.target.value)) })}
+                className="w-12 px-1.5 py-0.5 rounded bg-[var(--ps-bg-control)] border border-[var(--ps-border-subtle)] font-mono-num"
+              />
+            </label>
+          )}
+
+          {activeTool === 'shape-polygon' && (
+            <label className="flex items-center gap-1 whitespace-nowrap shrink-0">
+              <span className="text-[var(--ps-text-muted)]">Sides</span>
+              <input
+                type="number"
+                aria-label="Polygon sides"
+                min={3}
+                max={24}
+                value={shapeOpts.sides}
+                onChange={(e) => onChangeShapeOpts({ sides: Math.max(3, Math.min(24, Number(e.target.value))) })}
+                className="w-12 px-1.5 py-0.5 rounded bg-[var(--ps-bg-control)] border border-[var(--ps-border-subtle)] font-mono-num"
+              />
+            </label>
+          )}
+
+          {activeTool === 'path-select' && (
+            <span className="text-[var(--ps-text-muted)] whitespace-nowrap shrink-0">
+              Drag any vector anchor or blue Bezier handle directly on canvas
+            </span>
+          )}
+
+          {activeTool === 'shape-splat' && (
+            <span className="text-[var(--ps-text-muted)] whitespace-nowrap shrink-0">
+              Click &amp; drag to stamp high-detail Bezier Ink Splat vector
+            </span>
+          )}
+
+          {activeTool === 'pen' && hasPendingPenPath && (
+            <div className="flex items-center gap-1.5 whitespace-nowrap shrink-0">
+              <button
+                type="button"
+                onClick={() => onCommitPenPath(true)}
+                className="flex items-center gap-1 px-2 py-0.5 rounded bg-[var(--ps-accent)] text-white font-medium cursor-pointer"
+              >
+                <Check className="w-3 h-3" /> Close Path
+              </button>
+              <button
+                type="button"
+                onClick={() => onCommitPenPath(false)}
+                className="px-2 py-0.5 rounded bg-[var(--ps-bg-control)] hover:bg-[var(--ps-bg-control-hover)] cursor-pointer"
+              >
+                Finish Open
+              </button>
+              <button
+                type="button"
+                onClick={onCancelPenPath}
+                aria-label="Cancel Bezier path"
+                className="p-1 rounded bg-[var(--ps-bg-control)] hover:bg-red-600/80 cursor-pointer"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={onOpenVectorTrace}
+            className="flex items-center gap-1 px-2 py-0.5 rounded bg-[var(--ps-bg-control)] hover:bg-[var(--ps-accent)] hover:text-white text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Wand2 className="w-3 h-3" /> Image Trace Studio...
+          </button>
+        </>
+      )}
+
+      {activeTool === 'text' && (
+        <>
+          <select
+            aria-label="Font family"
+            value={textOpts.fontFamily}
+            onChange={(e) => onChangeTextOpts({ fontFamily: e.target.value })}
+            className="bg-[var(--ps-bg-control)] border border-[var(--ps-border-subtle)] rounded px-2 py-0.5 text-[11px]"
+          >
+            {FONT_FAMILIES.map((f) => (
+              <option key={f} value={f}>
+                {f}
+              </option>
+            ))}
+          </select>
+
+          <label className="flex items-center gap-1 whitespace-nowrap shrink-0">
+            <span className="text-[var(--ps-text-muted)]">Size</span>
+            <input
+              type="number"
+              aria-label="Font size"
+              min={8}
+              max={240}
+              value={textOpts.fontSize}
+              onChange={(e) => onChangeTextOpts({ fontSize: Math.max(8, Number(e.target.value)) })}
+              className="w-14 px-1.5 py-0.5 rounded bg-[var(--ps-bg-control)] border border-[var(--ps-border-subtle)] font-mono-num"
+            />
+            <span>pt</span>
+          </label>
+
+          <select
+            aria-label="Font weight"
+            value={textOpts.fontWeight}
+            onChange={(e) => onChangeTextOpts({ fontWeight: e.target.value as TextToolOptions['fontWeight'] })}
+            className="bg-[var(--ps-bg-control)] border border-[var(--ps-border-subtle)] rounded px-1.5 py-0.5 text-[11px]"
+          >
+            <option value="400">Regular</option>
+            <option value="600">SemiBold</option>
+            <option value="700">Bold</option>
+          </select>
+
+          <button
+            type="button"
+            onClick={() => onChangeTextOpts({ fontStyle: textOpts.fontStyle === 'italic' ? 'normal' : 'italic' })}
+            aria-label="Toggle italic"
+            className={`px-2 py-0.5 rounded italic cursor-pointer ${
+              textOpts.fontStyle === 'italic' ? 'bg-[var(--ps-accent)] text-white' : 'bg-[var(--ps-bg-control)]'
+            }`}
+          >
+            I
+          </button>
+
+          <div className="flex items-center gap-0.5">
+            {(['left', 'center', 'right'] as const).map((al) => (
+              <button
+                key={al}
+                type="button"
+                aria-label={`Align text ${al}`}
+                onClick={() => onChangeTextOpts({ align: al })}
+                className={`p-1 rounded cursor-pointer ${
+                  textOpts.align === al ? 'bg-[var(--ps-accent)] text-white' : 'bg-[var(--ps-bg-control)]'
+                }`}
+              >
+                {al === 'left' ? <AlignLeft className="w-3.5 h-3.5" /> : al === 'center' ? <AlignCenter className="w-3.5 h-3.5" /> : <AlignRight className="w-3.5 h-3.5" />}
+              </button>
+            ))}
+          </div>
+          <span className="text-[var(--ps-text-muted)] whitespace-nowrap shrink-0">Click canvas to place text</span>
+        </>
+      )}
+
+      {(activeTool === 'bucket' || activeTool === 'magic-wand') && (
+        <div className="flex items-center gap-3 whitespace-nowrap shrink-0">
+          <label className="flex items-center gap-1.5">
+            <span className="text-[var(--ps-text-muted)]">Tolerance</span>
+            <input
+              type="range"
+              aria-label="Color tolerance"
+              min={0}
+              max={160}
+              value={tolerance}
+              onChange={(e) => onChangeTolerance(Number(e.target.value))}
+              className="w-24 ps-slider"
+            />
+            <span className="font-mono-num w-8">{tolerance}</span>
+          </label>
+          <label className="flex items-center gap-1 cursor-pointer">
+            <input type="checkbox" checked={sampleAllLayers} onChange={onToggleSampleAllLayers} />
+            <span>Sample All Layers</span>
+          </label>
+        </div>
+      )}
+
+      {activeTool === 'lasso-poly' && (
+        <span className="text-[var(--ps-text-muted)] whitespace-nowrap shrink-0">
+          Click to place polygon vertices · Double-click or press Enter to close selection
+        </span>
+      )}
+
+      {activeTool === 'gradient' && (
+        <>
+          <select
+            aria-label="Gradient preset"
+            value={gradientPresetId}
+            onChange={(e) => onChangeGradientPreset(e.target.value)}
+            className="bg-[var(--ps-bg-control)] border border-[var(--ps-border-subtle)] rounded px-2 py-0.5 text-[11px]"
+          >
+            {GRADIENT_PRESETS.map((g) => (
+              <option key={g.id} value={g.id}>
+                {g.name}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            onClick={onToggleGradientRadial}
+            className="px-2 py-0.5 rounded bg-[var(--ps-bg-control)] hover:bg-[var(--ps-bg-control-hover)] cursor-pointer whitespace-nowrap"
+          >
+            Style: {gradientRadial ? 'Radial' : 'Linear'}
+          </button>
+          <span className="text-[var(--ps-text-muted)] whitespace-nowrap">Drag across canvas to apply</span>
+        </>
+      )}
+
+      {activeTool === 'crop' && (
+        <div className="flex items-center gap-2 whitespace-nowrap shrink-0">
+          <span className="text-[var(--ps-text-muted)]">Drag on canvas to define crop bounds</span>
+          {hasPendingCrop && (
+            <>
+              <button
+                type="button"
+                onClick={onApplyCrop}
+                className="flex items-center gap-1 px-2.5 py-0.5 rounded bg-[var(--ps-accent)] text-white font-medium cursor-pointer"
+              >
+                <Check className="w-3 h-3" /> Commit Crop
+              </button>
+              <button
+                type="button"
+                onClick={onCancelCrop}
+                className="flex items-center gap-1 px-2 py-0.5 rounded bg-[var(--ps-bg-control)] hover:bg-[var(--ps-bg-control-hover)] cursor-pointer"
+              >
+                <RotateCcw className="w-3 h-3" /> Cancel
+              </button>
+            </>
+          )}
+        </div>
+      )}
+
+      {(activeTool === 'zoom' || activeTool === 'hand') && (
+        <div className="flex items-center gap-1.5 whitespace-nowrap shrink-0">
+          <button
+            type="button"
+            onClick={onZoom100}
+            className="px-2 py-0.5 rounded bg-[var(--ps-bg-control)] hover:bg-[var(--ps-bg-control-hover)] cursor-pointer"
+          >
+            100%
+          </button>
+          <button
+            type="button"
+            onClick={onZoomFit}
+            className="flex items-center gap-1 px-2 py-0.5 rounded bg-[var(--ps-bg-control)] hover:bg-[var(--ps-bg-control-hover)] cursor-pointer"
+          >
+            <Maximize2 className="w-3 h-3" /> Fit Screen
+          </button>
+        </div>
+      )}
+
+      {activeTool === 'eyedropper' && (
+        <span className="flex items-center gap-1.5 text-[var(--ps-text-muted)] whitespace-nowrap shrink-0">
+          <Sparkles className="w-3.5 h-3.5 text-[#31A8FF]" /> Click anywhere to sample Foreground Color
+        </span>
+      )}
+
+      {/* Tracing Reference Overlay Quick Bar (visible whenever a reference image is loaded) */}
+      {tracingRef.dataUrl && (
+        <div className="flex items-center gap-1.5 pl-2 border-l border-[var(--ps-border-subtle)] whitespace-nowrap shrink-0">
+          <button
+            type="button"
+            aria-label={tracingRef.visible ? 'Hide tracing reference' : 'Show tracing reference'}
+            onClick={() => onChangeTracingRef({ visible: !tracingRef.visible })}
+            className="p-0.5 text-[#31A8FF] hover:text-white cursor-pointer"
+          >
+            {tracingRef.visible ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5 opacity-50" />}
+          </button>
+          <span className="text-[10px] text-[var(--ps-text-muted)]">Ref</span>
+          <input
+            type="range"
+            aria-label="Tracing reference opacity"
+            min={5}
+            max={100}
+            value={tracingRef.opacity}
+            onChange={(e) => onChangeTracingRef({ opacity: Number(e.target.value), visible: true })}
+            className="w-12 ps-slider"
+          />
+          <button
+            type="button"
+            aria-label="Clear tracing reference"
+            onClick={() => onChangeTracingRef({ dataUrl: null, visible: false, name: '' })}
+            className="text-[var(--ps-text-muted)] hover:text-red-400 cursor-pointer"
+          >
+            <X className="w-3 h-3" />
+          </button>
+        </div>
+      )}
+
+      {hasSelection && (
+        <button
+          type="button"
+          onClick={onDeselect}
+          className="ml-auto px-2 py-0.5 rounded bg-[var(--ps-bg-control)] hover:bg-[var(--ps-bg-control-hover)] text-[var(--ps-text)] whitespace-nowrap shrink-0 cursor-pointer"
+        >
+          Deselect (Ctrl+D)
+        </button>
+      )}
+    </div>
+  );
+};

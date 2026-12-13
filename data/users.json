@@ -1,0 +1,11 @@
+[
+  {
+    "id": "usr_e767a677addd44e5",
+    "email": "designer_1797176584379@studio.test",
+    "name": "Alex Mercer",
+    "color": "#31A8FF",
+    "passwordSalt": "5f146f4bb472c8a546a3d041095d316b",
+    "passwordHash": "cda51972d9864cbf3f418fd65519e95d062b850267326ddf58f5b59badfb4898a8e50ea51cc2916bf497d0f299bcaf00421da4b38456411ce5f5c48a85221414",
+    "createdAt": "2026-12-13T15:43:04.548Z"
+  }
+]

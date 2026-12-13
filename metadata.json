@@ -1,0 +1,5 @@
+{
+  "name": "ChromaStudio Pro",
+  "description": "Full-featured web-based raster and vector photo editor with Photoshop-class layers, filters, advanced brush engine, PSD import/export, offline PWA support, cloud project sync, and real-time multi-user collaboration.",
+  "requestFramePermissions": []
+}
