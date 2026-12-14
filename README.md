@@ -1,10 +1,10 @@
-# ChromaStudio Pro — Web Photoshop Clone
+Shoal is a design program
 
-A responsive, full-stack web raster and vector photo editor modeled after Adobe Photoshop CC, built with **React 19**, **TypeScript**, **Tailwind CSS v4**, **Canvas2D**, **ag-psd**, **Express**, **WebSockets (`ws`)**, and **PWA Workbox offline support**.
+A responsive, full-stack web raster and vector photo editor, built with **React 19**, **TypeScript**, **Tailwind CSS v4**, **Canvas2D**, **ag-psd**, **Express**, **WebSockets (`ws`)**, and **PWA Workbox offline support**.
 
 ## Core Features
 
-- **Photoshop-Class Interface**: Authentic dark mode workspace (plus Darkest, Medium Gray, and Light Studio themes), 10-menu top bar (`File` through `Help`), contextual Tool Options bar, 1/2-column collapsible Tool Dock, dynamic Pixel Rulers, document tabs, docked right panels, and responsive mobile drawer/toolbar.
+-  Authentic dark mode workspace (plus Darkest, Medium Gray, and Light Studio themes), 10-menu top bar (`File` through `Help`), contextual Tool Options bar, 1/2-column collapsible Tool Dock, dynamic Pixel Rulers, document tabs, docked right panels, and responsive mobile drawer/toolbar.
 - **Layers & Compositing**: Unlimited Raster, Vector, and Type layers with 16 standard Photoshop blend modes (`Normal`, `Multiply`, `Screen`, `Overlay`, `Color Dodge`, `Hard Light`, `Soft Light`, `Difference`, `Luminosity`, etc.), Opacity & Fill sliders, Layer Effects (`fx`: Drop Shadow, Outer Glow, Stroke), visibility/lock toggles, reordering, Merge Down, Flatten, Channels isolation (`R`/`G`/`B`), and 25-step clickable History time-travel.
 - **Advanced Brush Engine**: Stamp-interpolated painting with Hardness, Opacity, Flow, Spacing, EMA Stroke Smoothing, Angle, Roundness, Scatter, Size/Opacity Jitter, and 6 brush tip presets (Soft Round, Hard Round, Airbrush, Calligraphy, Dry Chalk, Ink Splatter), plus Pencil, Clone Stamp (`Alt+Click`), Eraser, Dodge, Paint Bucket, and Linear/Radial Gradient tools.
 - **Vector & Typography Tools**: Cubic Bezier Pen Tool with draggable control handles, Rectangle/Ellipse/Line/Polygon shapes, SVG path export, and editable Type layers.
