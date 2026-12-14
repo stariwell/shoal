@@ -458,6 +458,362 @@ export function applyVignette(
   return out;
 }
 
+export function applyUnsharpMask(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+  amount: number, // 0..300 (%)
+  radius = 2, // 1..15
+  threshold = 0, // 0..64
+): Uint8ClampedArray {
+  if (amount <= 0) return new Uint8ClampedArray(data);
+  const blurred = applyGaussianBlur(data, width, height, Math.max(1, Math.min(15, radius)));
+  const out = new Uint8ClampedArray(data.length);
+  const factor = amount / 100;
+  const thresh = Math.max(0, threshold);
+  for (let i = 0; i < data.length; i += 4) {
+    for (let c = 0; c < 3; c++) {
+      const diff = data[i + c] - blurred[i + c];
+      if (Math.abs(diff) >= thresh) {
+        out[i + c] = clampByte(data[i + c] + diff * factor);
+      } else {
+        out[i + c] = data[i + c];
+      }
+    }
+    out[i + 3] = data[i + 3];
+  }
+  return out;
+}
+
+/**
+ * Photoshop High Pass filter (Filter → Other → High Pass):
+ * Isolates high-frequency edges around 50% neutral gray (128) for frequency-separation retouching & Overlay sharpening.
+ */
+export function applyHighPass(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+  radius: number, // 1..40
+): Uint8ClampedArray {
+  const blurred = applyGaussianBlur(data, width, height, Math.max(1, Math.min(40, radius)));
+  const out = new Uint8ClampedArray(data.length);
+  for (let i = 0; i < data.length; i += 4) {
+    out[i] = clampByte(128 + (data[i] - blurred[i]));
+    out[i + 1] = clampByte(128 + (data[i + 1] - blurred[i + 1]));
+    out[i + 2] = clampByte(128 + (data[i + 2] - blurred[i + 2]));
+    out[i + 3] = data[i + 3];
+  }
+  return out;
+}
+
+/**
+ * Photoshop Radial Blur (Spin or Zoom mode) centered on the canvas.
+ */
+export function applyRadialBlur(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+  amount: number, // 1..100
+  mode: 'spin' | 'zoom' = 'zoom',
+): Uint8ClampedArray {
+  if (amount <= 0) return new Uint8ClampedArray(data);
+  const out = new Uint8ClampedArray(data.length);
+  const cx = width / 2;
+  const cy = height / 2;
+  const samples = Math.max(5, Math.min(25, Math.round(amount * 0.25) * 2 + 1));
+  const half = (samples - 1) / 2;
+  const strength = amount / 100;
+
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const dx = x - cx;
+      const dy = y - cy;
+      let sr = 0, sg = 0, sb = 0, sa = 0;
+      for (let k = -half; k <= half; k++) {
+        const t = half > 0 ? k / half : 0;
+        let sx: number;
+        let sy: number;
+        if (mode === 'spin') {
+          const ang = t * strength * 0.32;
+          const cos = Math.cos(ang);
+          const sin = Math.sin(ang);
+          sx = cx + dx * cos - dy * sin;
+          sy = cy + dx * sin + dy * cos;
+        } else {
+          const scale = 1 - t * strength * 0.16;
+          sx = cx + dx * scale;
+          sy = cy + dy * scale;
+        }
+        const ix = Math.max(0, Math.min(width - 1, Math.round(sx)));
+        const iy = Math.max(0, Math.min(height - 1, Math.round(sy)));
+        const si = (iy * width + ix) * 4;
+        sr += data[si];
+        sg += data[si + 1];
+        sb += data[si + 2];
+        sa += data[si + 3];
+      }
+      const idx = (y * width + x) * 4;
+      out[idx] = clampByte(sr / samples);
+      out[idx + 1] = clampByte(sg / samples);
+      out[idx + 2] = clampByte(sb / samples);
+      out[idx + 3] = clampByte(sa / samples);
+    }
+  }
+  return out;
+}
+
+/**
+ * Edge-preserving Surface Blur (Bilateral-style range filter):
+ * Smooths skin tones & flat cel-shading while keeping crisp ink lines intact.
+ */
+export function applySurfaceBlur(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+  radius: number, // 1..12
+  threshold: number, // 5..100
+): Uint8ClampedArray {
+  const r = Math.max(1, Math.min(12, Math.round(radius)));
+  const thresh = Math.max(4, Math.min(120, threshold));
+  const out = new Uint8ClampedArray(data.length);
+  const step = r > 6 ? 2 : 1;
+
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const idx = (y * width + x) * 4;
+      const cr = data[idx];
+      const cg = data[idx + 1];
+      const cb = data[idx + 2];
+      const ca = data[idx + 3];
+      if (ca === 0) {
+        out[idx + 3] = 0;
+        continue;
+      }
+
+      let wr = 0, wg = 0, wb = 0, wSum = 0;
+      const y0 = Math.max(0, y - r);
+      const y1 = Math.min(height - 1, y + r);
+      const x0 = Math.max(0, x - r);
+      const x1 = Math.min(width - 1, x + r);
+
+      for (let ny = y0; ny <= y1; ny += step) {
+        for (let nx = x0; nx <= x1; nx += step) {
+          const ni = (ny * width + nx) * 4;
+          const diff = (Math.abs(data[ni] - cr) + Math.abs(data[ni + 1] - cg) + Math.abs(data[ni + 2] - cb)) / 3;
+          if (diff < thresh) {
+            const w = 1 - diff / thresh;
+            wr += data[ni] * w;
+            wg += data[ni + 1] * w;
+            wb += data[ni + 2] * w;
+            wSum += w;
+          }
+        }
+      }
+
+      if (wSum > 0) {
+        out[idx] = clampByte(wr / wSum);
+        out[idx + 1] = clampByte(wg / wSum);
+        out[idx + 2] = clampByte(wb / wSum);
+      } else {
+        out[idx] = cr;
+        out[idx + 1] = cg;
+        out[idx + 2] = cb;
+      }
+      out[idx + 3] = ca;
+    }
+  }
+  return out;
+}
+
+/**
+ * Manga / Screenprint Halftone Pattern filter (Filter → Pixelate → Color/Mono Halftone).
+ */
+export function applyHalftone(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+  dotSize: number, // 3..24
+  angleDeg = 45, // 0..90
+  monochrome = false,
+): Uint8ClampedArray {
+  const cell = Math.max(3, Math.min(28, Math.round(dotSize)));
+  const rad = (angleDeg * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const out = new Uint8ClampedArray(data.length);
+
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const idx = (y * width + x) * 4;
+      const a = data[idx + 3];
+      if (a === 0) {
+        out[idx + 3] = 0;
+        continue;
+      }
+      const rx = x * cos + y * sin;
+      const ry = -x * sin + y * cos;
+      const cx = Math.floor(rx / cell) * cell + cell * 0.5;
+      const cy = Math.floor(ry / cell) * cell + cell * 0.5;
+      const dist = Math.hypot(rx - cx, ry - cy) / (cell * 0.72);
+
+      // Sample center of cell in image space
+      const sampleX = Math.max(0, Math.min(width - 1, Math.round(cx * cos - cy * sin)));
+      const sampleY = Math.max(0, Math.min(height - 1, Math.round(cx * sin + cy * cos)));
+      const si = (sampleY * width + sampleX) * 4;
+
+      if (monochrome) {
+        const luma = (0.299 * data[si] + 0.587 * data[si + 1] + 0.114 * data[si + 2]) / 255;
+        const radius = Math.sqrt(Math.max(0, 1 - luma));
+        const val = dist <= radius ? 20 : 246;
+        out[idx] = val;
+        out[idx + 1] = val;
+        out[idx + 2] = val;
+      } else {
+        // Color halftone per-channel ink screening
+        for (let c = 0; c < 3; c++) {
+          const ch = data[si + c] / 255;
+          const radius = Math.sqrt(Math.max(0, 1 - ch));
+          out[idx + c] = dist <= radius ? clampByte(data[si + c] * 0.42) : 250;
+        }
+      }
+      out[idx + 3] = a;
+    }
+  }
+  return out;
+}
+
+/**
+ * Lens Chromatic Aberration (RGB Channel Shift along chosen axis).
+ */
+export function applyChromaticAberration(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+  shift: number, // 1..30
+  angleDeg = 0,
+): Uint8ClampedArray {
+  const out = new Uint8ClampedArray(data.length);
+  const rad = (angleDeg * Math.PI) / 180;
+  const dx = Math.round(Math.cos(rad) * shift);
+  const dy = Math.round(Math.sin(rad) * shift);
+
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const idx = (y * width + x) * 4;
+      const rx = Math.max(0, Math.min(width - 1, x + dx));
+      const ry = Math.max(0, Math.min(height - 1, y + dy));
+      const bx = Math.max(0, Math.min(width - 1, x - dx));
+      const by = Math.max(0, Math.min(height - 1, y - dy));
+      out[idx] = data[(ry * width + rx) * 4];
+      out[idx + 1] = data[idx + 1];
+      out[idx + 2] = data[(by * width + bx) * 4 + 2];
+      out[idx + 3] = data[idx + 3];
+    }
+  }
+  return out;
+}
+
+/**
+ * Painterly Oil Paint Stylize filter (Fast Kuwahara quadrant variance filter):
+ * Produces authentic smooth brushstroke planes while keeping sharp silhouette edges.
+ */
+export function applyOilPaint(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+  radius: number, // 1..6
+): Uint8ClampedArray {
+  const r = Math.max(1, Math.min(6, Math.round(radius)));
+  const out = new Uint8ClampedArray(data.length);
+
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const idx = (y * width + x) * 4;
+      if (data[idx + 3] === 0) {
+        out[idx + 3] = 0;
+        continue;
+      }
+
+      let bestVar = Infinity;
+      let bestR = data[idx];
+      let bestG = data[idx + 1];
+      let bestB = data[idx + 2];
+
+      const quads: Array<[number, number, number, number]> = [
+        [-r, 0, -r, 0],
+        [0, r, -r, 0],
+        [-r, 0, 0, r],
+        [0, r, 0, r],
+      ];
+
+      for (const [qx0, qx1, qy0, qy1] of quads) {
+        let sr = 0, sg = 0, sb = 0, sL = 0, sL2 = 0, cnt = 0;
+        for (let oy = qy0; oy <= qy1; oy++) {
+          const ny = Math.max(0, Math.min(height - 1, y + oy));
+          for (let ox = qx0; ox <= qx1; ox++) {
+            const nx = Math.max(0, Math.min(width - 1, x + ox));
+            const ni = (ny * width + nx) * 4;
+            const rv = data[ni];
+            const gv = data[ni + 1];
+            const bv = data[ni + 2];
+            const lum = 0.299 * rv + 0.587 * gv + 0.114 * bv;
+            sr += rv;
+            sg += gv;
+            sb += bv;
+            sL += lum;
+            sL2 += lum * lum;
+            cnt++;
+          }
+        }
+        const meanL = sL / cnt;
+        const variance = sL2 / cnt - meanL * meanL;
+        if (variance < bestVar) {
+          bestVar = variance;
+          bestR = sr / cnt;
+          bestG = sg / cnt;
+          bestB = sb / cnt;
+        }
+      }
+
+      out[idx] = clampByte(bestR);
+      out[idx + 1] = clampByte(bestG);
+      out[idx + 2] = clampByte(bestB);
+      out[idx + 3] = data[idx + 3];
+    }
+  }
+  return out;
+}
+
+/**
+ * Photoshop Offset filter (Filter → Other → Offset):
+ * Wraps pixels seamlessly horizontally & vertically for tileable game textures and repeating patterns.
+ */
+export function applyOffset(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+  offsetX: number,
+  offsetY: number,
+): Uint8ClampedArray {
+  const out = new Uint8ClampedArray(data.length);
+  const ox = ((Math.round(offsetX) % width) + width) % width;
+  const oy = ((Math.round(offsetY) % height) + height) % height;
+
+  for (let y = 0; y < height; y++) {
+    const sy = (y - oy + height) % height;
+    for (let x = 0; x < width; x++) {
+      const sx = (x - ox + width) % width;
+      const dstIdx = (y * width + x) * 4;
+      const srcIdx = (sy * width + sx) * 4;
+      out[dstIdx] = data[srcIdx];
+      out[dstIdx + 1] = data[srcIdx + 1];
+      out[dstIdx + 2] = data[srcIdx + 2];
+      out[dstIdx + 3] = data[srcIdx + 3];
+    }
+  }
+  return out;
+}
+
 export function computeHistogram(data: Uint8ClampedArray, stride = 4): HistogramData {
   const r = new Array<number>(256).fill(0);
   const g = new Array<number>(256).fill(0);

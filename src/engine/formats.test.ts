@@ -215,7 +215,10 @@ test('Workspace layout engine supports drag reorder, arrow move, side swap, hide
   assert.equal(swapped.toolbarSide, 'right');
   assert.equal(swapped.inspectorSide, 'left');
 
-  const collapsed = toggleSectionCollapsed(swapped, 'inspector-brush');
+  assert.equal(swapped.collapsedSections['inspector-brush'], true);
+  const expanded = toggleSectionCollapsed(swapped, 'inspector-brush');
+  assert.equal(expanded.collapsedSections['inspector-brush'], false);
+  const collapsed = toggleSectionCollapsed(expanded, 'inspector-brush');
   assert.equal(collapsed.collapsedSections['inspector-brush'], true);
 
   const hidden = toggleSectionHidden(collapsed, 'navigator-color');

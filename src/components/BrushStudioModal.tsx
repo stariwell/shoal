@@ -24,6 +24,7 @@ import {
   applyPressureGamma,
   computePulledStringPoint,
   createDefaultBrushSettings,
+  createWetMixReservoir,
   drawBrushDab,
   drawBrushSegment,
   parseBrushPack,
@@ -173,7 +174,7 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
   const drawingRef = useRef(false);
   const lastPtRef = useRef<{ x: number; y: number } | null>(null);
   const smoothPtRef = useRef<{ x: number; y: number } | null>(null);
-  const reservoirRef = useRef<WetMixReservoir>({ r: 0, g: 0, b: 0, initialized: false });
+  const reservoirRef = useRef<WetMixReservoir>(createWetMixReservoir(0));
 
   const tipDrawingRef = useRef(false);
   const tipLastPtRef = useRef<{ x: number; y: number } | null>(null);
@@ -224,18 +225,17 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
     }
 
     if (withWetPatches) {
+      // Rich opaque adjacent Cobalt Blue, Hansa Yellow & Crimson patches with crisp edges
+      // ideal for testing Kubelka-Munk Blue+Yellow=Green and Corel Hard-to-Mixer edge smoothing
       const patches = [
-        { x: 96, y: 120, color: '#f59e0b' },
-        { x: 210, y: 120, color: '#f43f5e' },
-        { x: 324, y: 120, color: '#10b981' },
+        { x: 145, y: 175, r: 74, color: '#1d4ed8' },
+        { x: 270, y: 175, r: 74, color: '#facc15' },
+        { x: 395, y: 175, r: 74, color: '#e11d48' },
       ];
       for (const p of patches) {
-        const g = ctx.createRadialGradient(p.x, p.y, 4, p.x, p.y, 44);
-        g.addColorStop(0, p.color);
-        g.addColorStop(1, 'rgba(0,0,0,0)');
-        ctx.fillStyle = g;
+        ctx.fillStyle = p.color;
         ctx.beginPath();
-        ctx.arc(p.x, p.y, 44, 0, Math.PI * 2);
+        ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
         ctx.fill();
       }
       setHasPaintedPad(true);
@@ -251,7 +251,7 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
       ...brush,
       size: Math.min(72, Math.max(4, brush.size)),
     };
-    const res: WetMixReservoir = { r: 0, g: 0, b: 0, initialized: false };
+    const res = createWetMixReservoir(0);
     const steps = 44;
     const pts: Array<{ x: number; y: number; p: number; u: number }> = [];
     for (let i = 0; i <= steps; i++) {
@@ -270,6 +270,7 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
         reservoir: res,
         progressStart: pts[i - 1].u,
         progressEnd: pts[i].u,
+        nowMs: i * 50,
       });
     }
   };
@@ -335,7 +336,7 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
     setHasPaintedPad(true);
     lastPtRef.current = pt;
     smoothPtRef.current = pt;
-    reservoirRef.current = { r: 0, g: 0, b: 0, initialized: false };
+    reservoirRef.current = createWetMixReservoir(performance.now());
     c.setPointerCapture(e.pointerId);
 
     const dyn = computeStylusDynamics(
@@ -364,6 +365,7 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
       pressure: 1,
       reservoir: reservoirRef.current,
       sampleCanvas: c,
+      nowMs: performance.now(),
     });
   };
 
@@ -411,7 +413,7 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
       1,
       1,
       c,
-      { bgColor, reservoir: reservoirRef.current },
+      { bgColor, reservoir: reservoirRef.current, nowMs: performance.now() },
     );
     lastPtRef.current = nextPt;
   };
@@ -626,6 +628,19 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
+              aria-pressed={Boolean(brush.eraserMode)}
+              onClick={() => onChangeBrush({ eraserMode: !brush.eraserMode })}
+              title="Krita Erase Mode: erase using this exact brush tip & paper grain"
+              className={`px-2.5 py-1.5 rounded text-[11px] flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                brush.eraserMode
+                  ? 'bg-[var(--ps-accent)] text-white font-semibold'
+                  : 'bg-[var(--ps-bg-control)] hover:bg-[var(--ps-bg-control-hover)]'
+              }`}
+            >
+              <Eraser className="w-3.5 h-3.5" /> {brush.eraserMode ? 'Erase Tip: ON' : 'Erase Tip'}
+            </button>
+            <button
+              type="button"
               onClick={() => importInputRef.current?.click()}
               title="Import Shoal brush packs (.shoalbrush) or Adobe Photoshop (.abr) brushes"
               className="px-2.5 py-1.5 rounded bg-[var(--ps-bg-control)] hover:bg-[var(--ps-bg-control-hover)] text-[11px] flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
@@ -674,7 +689,7 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
                   aria-label="Search brushes"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Search 18+ pro brushes..."
+                  placeholder="Search 22+ pro brushes..."
                   className="w-full pl-8 pr-2.5 py-1.5 rounded bg-[var(--ps-bg-control)] border border-[var(--ps-border-subtle)] text-[11px] text-[var(--ps-text)] outline-none focus:border-[var(--ps-accent)]"
                 />
               </div>
@@ -1091,7 +1106,14 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
                   <SliderRow label="Roundness Jitter" value={brush.roundnessJitter ?? 0} min={0} max={100} onChange={(v) => onChangeBrush({ roundnessJitter: v })} />
 
                   <div className="pt-3 border-t border-[var(--ps-border)] space-y-3">
-                    <div className="text-[11px] font-semibold text-[var(--ps-text)]">Inking Taper &amp; Stabilization</div>
+                    <div className="text-[11px] font-semibold text-[var(--ps-text)]">Krita Velocity, Taper &amp; Stabilization</div>
+                    <SliderRow
+                      label="Krita Velocity → Size"
+                      value={brush.velocitySize ?? 0}
+                      min={-100}
+                      max={100}
+                      onChange={(v) => onChangeBrush({ velocitySize: v })}
+                    />
                     <SliderRow label="Start Taper" value={brush.taperStart ?? 0} min={0} max={100} onChange={(v) => onChangeBrush({ taperStart: v })} />
                     <SliderRow label="End Taper" value={brush.taperEnd ?? 0} min={0} max={100} onChange={(v) => onChangeBrush({ taperEnd: v })} />
                     <SliderRow label="Stroke Smoothing" value={brush.smoothing} min={0} max={95} onChange={(v) => onChangeBrush({ smoothing: v })} />
@@ -1211,8 +1233,57 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
 
               {engineTab === 'wet' && (
                 <>
+                  <label className="flex items-center justify-between p-2 rounded bg-[var(--ps-bg-app)] border border-[var(--ps-border)] text-[11px] cursor-pointer">
+                    <div>
+                      <div className="font-semibold text-[var(--ps-text)]">Rebelle 5 Kubelka-Munk Pigments</div>
+                      <div className="text-[9.5px] text-[var(--ps-text-muted)]">Optical subtractive mixing (Blue + Yellow = Green)</div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      aria-label="Rebelle Kubelka-Munk Pigment Mixing"
+                      checked={Boolean(brush.pigmentMix)}
+                      onChange={(e) => onChangeBrush({ pigmentMix: e.target.checked })}
+                    />
+                  </label>
+                  <SliderRow
+                    label="Corel Hard→Mixer Hold Blend"
+                    value={brush.autoMixOnHold ?? 0}
+                    min={0}
+                    max={100}
+                    onChange={(v) => onChangeBrush({ autoMixOnHold: v })}
+                  />
+                  <SliderRow
+                    label="Paint Load Depletion"
+                    value={brush.depletionRate ?? 0}
+                    min={0}
+                    max={100}
+                    onChange={(v) => onChangeBrush({ depletionRate: v })}
+                  />
                   <SliderRow label="Wetness (Canvas Pigment Pickup)" value={brush.wetness ?? 0} min={0} max={100} onChange={(v) => onChangeBrush({ wetness: v })} />
                   <SliderRow label="Paint Load (Fresh Ink Replenish)" value={brush.paintLoad ?? 100} min={0} max={100} onChange={(v) => onChangeBrush({ paintLoad: v })} />
+                  <SliderRow
+                    label="Multi-Bristle Streaks"
+                    value={brush.bristleStreaks ?? 0}
+                    min={0}
+                    max={100}
+                    onChange={(v) => onChangeBrush({ bristleStreaks: v })}
+                  />
+                  <SliderRow
+                    label="Spatial Smudge / Smear"
+                    value={brush.smudgeStrength ?? 0}
+                    min={0}
+                    max={100}
+                    onChange={(v) => onChangeBrush({ smudgeStrength: v })}
+                  />
+                  <SliderRow label="Rebelle 5 3D Impasto Relief" value={brush.impastoDepth ?? 0} min={0} max={100} onChange={(v) => onChangeBrush({ impastoDepth: v })} />
+                  <SliderRow
+                    label="Rebelle 5 Water Diffusion"
+                    value={brush.waterDiffusion ?? 0}
+                    min={0}
+                    max={100}
+                    onChange={(v) => onChangeBrush({ waterDiffusion: v })}
+                  />
+                  <SliderRow label="Rebelle 5 Watercolor Granulation" value={brush.granulation ?? 0} min={0} max={100} onChange={(v) => onChangeBrush({ granulation: v })} />
                   <label className="flex items-center justify-between pt-2 border-t border-[var(--ps-border)] text-[11px] cursor-pointer">
                     <span>Watercolor Wet Edges Halo</span>
                     <input
@@ -1222,7 +1293,7 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
                     />
                   </label>
                   <p className="text-[10.5px] leading-relaxed text-[var(--ps-text-muted)] pt-2 border-t border-[var(--ps-border)]">
-                    Click <strong className="text-[var(--ps-text)]">Wet Mix Test</strong> on the scratchpad and drag through the paint blobs to feel live pigment pickup, blending, and glaze dilution.
+                    Click <strong className="text-[var(--ps-text)]">Wet Mix Test</strong>, pick <strong className="text-[var(--ps-text)]">Corel Hard-to-Mixer</strong> or <strong className="text-[var(--ps-text)]">Rebelle 5 Impasto Oil</strong>, and scrub across Blue &amp; Yellow to feel hard-to-mixer edge smoothing, multi-bristle oil streaks, and sculpted 3D impasto ridges.
                   </p>
                 </>
               )}

@@ -4,6 +4,7 @@ import {
   AlignLeft,
   AlignRight,
   Check,
+  Eraser,
   Eye,
   EyeOff,
   Maximize2,
@@ -16,14 +17,17 @@ import {
 } from 'lucide-react';
 import type {
   BrushSettings,
+  CursorStyle,
   FreeTransformState,
   LocaleCode,
+  SpongeMode,
   SymmetryMode,
   ToolId,
   TracingReferenceState,
 } from '../types/editor';
 import { BRUSH_PRESETS, createDefaultBrushSettings } from '../engine/brush';
 import type { BrushPreset } from '../engine/brush';
+import { CURSOR_STYLE_OPTIONS } from '../engine/cursorPreview';
 import { GRADIENT_PRESETS } from '../engine/color';
 import type { TabletSettings } from '../engine/tablet';
 import { getTranslations } from '../i18n/translations';
@@ -91,6 +95,12 @@ interface OptionsBarProps {
   onAlignLayer: (dir: 'left' | 'centerX' | 'right' | 'top' | 'centerY' | 'bottom') => void;
   onZoomFit: () => void;
   onZoom100: () => void;
+  cursorStyle: CursorStyle;
+  onChangeCursorStyle: (c: CursorStyle) => void;
+  spongeMode: SpongeMode;
+  onChangeSpongeMode: (m: SpongeMode) => void;
+  viewRotationDeg: number;
+  onChangeViewRotation: (deg: number) => void;
 }
 
 const FONT_FAMILIES = [
@@ -148,6 +158,12 @@ export const OptionsBar: React.FC<OptionsBarProps> = ({
   onAlignLayer,
   onZoomFit,
   onZoom100,
+  cursorStyle,
+  onChangeCursorStyle,
+  spongeMode,
+  onChangeSpongeMode,
+  viewRotationDeg,
+  onChangeViewRotation,
 }) => {
   const t = getTranslations(locale);
   const isBrushLike =
@@ -157,9 +173,11 @@ export const OptionsBar: React.FC<OptionsBarProps> = ({
     activeTool === 'clone' ||
     activeTool === 'healing' ||
     activeTool === 'blur-tool' ||
+    activeTool === 'sharpen-tool' ||
     activeTool === 'smudge' ||
     activeTool === 'dodge' ||
-    activeTool === 'burn';
+    activeTool === 'burn' ||
+    activeTool === 'sponge';
 
   const isShapeLike =
     activeTool === 'shape-rect' ||
@@ -176,7 +194,7 @@ export const OptionsBar: React.FC<OptionsBarProps> = ({
       <div
         role="toolbar"
         aria-label="Free Transform options bar"
-        className="h-9 bg-[var(--ps-bg-panel)] border-b border-[var(--ps-border)] flex items-center gap-3 px-3 text-[11px] overflow-x-auto shrink-0 z-30"
+        className="h-7 bg-[var(--ps-bg-panel)] border-b border-[var(--ps-border)] flex items-center gap-2 px-2 text-[10.5px] overflow-x-auto shrink-0 z-30"
       >
         <span className="font-semibold text-[#31A8FF] whitespace-nowrap shrink-0 pr-2 border-r border-[var(--ps-border-subtle)]">
           Free Transform (Ctrl+T)
@@ -190,7 +208,7 @@ export const OptionsBar: React.FC<OptionsBarProps> = ({
             max={500}
             value={Math.round(freeTransform.scaleX * 100)}
             onChange={(e) => onChangeFreeTransform({ scaleX: Math.max(0.05, Number(e.target.value) / 100) })}
-            className="w-14 px-1.5 py-0.5 rounded bg-[var(--ps-bg-control)] border border-[var(--ps-border-subtle)] font-mono-num"
+            className="w-12 px-1 py-0 rounded bg-[var(--ps-bg-control)] border border-[var(--ps-border-subtle)] font-mono-num"
           />
           <span>%</span>
         </label>
@@ -203,7 +221,7 @@ export const OptionsBar: React.FC<OptionsBarProps> = ({
             max={500}
             value={Math.round(freeTransform.scaleY * 100)}
             onChange={(e) => onChangeFreeTransform({ scaleY: Math.max(0.05, Number(e.target.value) / 100) })}
-            className="w-14 px-1.5 py-0.5 rounded bg-[var(--ps-bg-control)] border border-[var(--ps-border-subtle)] font-mono-num"
+            className="w-12 px-1 py-0 rounded bg-[var(--ps-bg-control)] border border-[var(--ps-border-subtle)] font-mono-num"
           />
           <span>%</span>
         </label>
@@ -216,24 +234,24 @@ export const OptionsBar: React.FC<OptionsBarProps> = ({
             max={360}
             value={Math.round(freeTransform.rotationDeg)}
             onChange={(e) => onChangeFreeTransform({ rotationDeg: Number(e.target.value) })}
-            className="w-14 px-1.5 py-0.5 rounded bg-[var(--ps-bg-control)] border border-[var(--ps-border-subtle)] font-mono-num"
+            className="w-12 px-1 py-0 rounded bg-[var(--ps-bg-control)] border border-[var(--ps-border-subtle)] font-mono-num"
           />
           <span>°</span>
         </label>
-        <div className="flex items-center gap-1.5 ml-auto shrink-0">
+        <div className="flex items-center gap-1 ml-auto shrink-0">
           <button
             type="button"
             onClick={onCommitFreeTransform}
-            className="flex items-center gap-1 px-2.5 py-1 rounded bg-[#1473e6] hover:bg-[#2680eb] text-white font-medium cursor-pointer"
+            className="flex items-center gap-1 px-2 py-0.5 rounded bg-[#1473e6] hover:bg-[#2680eb] text-white font-medium cursor-pointer"
           >
-            <Check className="w-3.5 h-3.5" /> Commit (Enter)
+            <Check className="w-3 h-3" /> Commit (Enter)
           </button>
           <button
             type="button"
             onClick={onCancelFreeTransform}
-            className="flex items-center gap-1 px-2 py-1 rounded bg-[var(--ps-bg-control)] hover:bg-[var(--ps-bg-control-hover)] cursor-pointer"
+            className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-[var(--ps-bg-control)] hover:bg-[var(--ps-bg-control-hover)] cursor-pointer"
           >
-            <X className="w-3.5 h-3.5" /> Cancel (Esc)
+            <X className="w-3 h-3" /> Cancel (Esc)
           </button>
         </div>
       </div>
@@ -244,9 +262,9 @@ export const OptionsBar: React.FC<OptionsBarProps> = ({
     <div
       role="toolbar"
       aria-label="Tool options bar"
-      className="h-9 bg-[var(--ps-bg-panel)] border-b border-[var(--ps-border)] flex items-center gap-2.5 px-3 text-[11px] overflow-x-auto shrink-0 z-30"
+      className="h-7 bg-[var(--ps-bg-panel)] border-b border-[var(--ps-border)] flex items-center gap-2 px-2 text-[10.5px] overflow-x-auto shrink-0 z-30"
     >
-      <span className="font-semibold text-[var(--ps-text)] capitalize whitespace-nowrap shrink-0 pr-2 border-r border-[var(--ps-border-subtle)]">
+      <span className="font-semibold text-[var(--ps-text)] capitalize whitespace-nowrap shrink-0 pr-1.5 border-r border-[var(--ps-border-subtle)]">
         {activeTool.replace(/-/g, ' ')}
       </span>
 
@@ -296,6 +314,22 @@ export const OptionsBar: React.FC<OptionsBarProps> = ({
             </button>
           )}
 
+          {activeTool === 'brush' && (
+            <button
+              type="button"
+              aria-pressed={Boolean(brush.eraserMode)}
+              onClick={() => onChangeBrush({ eraserMode: !brush.eraserMode })}
+              title="Krita Erase Mode: erase using your active brush tip & paper grain"
+              className={`flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium whitespace-nowrap shrink-0 cursor-pointer ${
+                brush.eraserMode
+                  ? 'bg-[var(--ps-accent)] text-white'
+                  : 'bg-[var(--ps-bg-control)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+              }`}
+            >
+              <Eraser className="w-3 h-3" /> Erase Tip
+            </button>
+          )}
+
           <label className="flex items-center gap-1 whitespace-nowrap shrink-0">
             <span className="text-[var(--ps-text-muted)]">{t.common.size}</span>
             <input
@@ -305,9 +339,9 @@ export const OptionsBar: React.FC<OptionsBarProps> = ({
               max={200}
               value={brush.size}
               onChange={(e) => onChangeBrush({ size: Number(e.target.value) })}
-              className="w-16 ps-slider"
+              className="w-14 ps-slider"
             />
-            <span className="font-mono-num w-8 text-right">{brush.size}px</span>
+            <span className="font-mono-num w-7 text-right">{brush.size}px</span>
           </label>
 
           <label className="flex items-center gap-1 whitespace-nowrap shrink-0">
@@ -319,9 +353,9 @@ export const OptionsBar: React.FC<OptionsBarProps> = ({
               max={100}
               value={brush.hardness}
               onChange={(e) => onChangeBrush({ hardness: Number(e.target.value) })}
-              className="w-14 ps-slider"
+              className="w-12 ps-slider"
             />
-            <span className="font-mono-num w-7 text-right">{brush.hardness}%</span>
+            <span className="font-mono-num w-6 text-right">{brush.hardness}%</span>
           </label>
 
           <label className="flex items-center gap-1 whitespace-nowrap shrink-0">
@@ -333,9 +367,9 @@ export const OptionsBar: React.FC<OptionsBarProps> = ({
               max={100}
               value={brush.opacity}
               onChange={(e) => onChangeBrush({ opacity: Number(e.target.value) })}
-              className="w-14 ps-slider"
+              className="w-12 ps-slider"
             />
-            <span className="font-mono-num w-7 text-right">{brush.opacity}%</span>
+            <span className="font-mono-num w-6 text-right">{brush.opacity}%</span>
           </label>
 
           <label className="hidden xl:flex items-center gap-1 whitespace-nowrap shrink-0">
@@ -347,9 +381,9 @@ export const OptionsBar: React.FC<OptionsBarProps> = ({
               max={95}
               value={brush.smoothing}
               onChange={(e) => onChangeBrush({ smoothing: Number(e.target.value) })}
-              className="w-12 ps-slider"
+              className="w-11 ps-slider"
             />
-            <span className="font-mono-num w-7 text-right">{brush.smoothing}%</span>
+            <span className="font-mono-num w-6 text-right">{brush.smoothing}%</span>
           </label>
 
           {/* Drawing Tablet Pressure & Tilt Controls */}
@@ -394,8 +428,41 @@ export const OptionsBar: React.FC<OptionsBarProps> = ({
             )}
           </div>
 
-          {/* Symmetry Mirror Drawing Mode */}
+          {activeTool === 'sponge' && (
+            <label className="flex items-center gap-1 pl-2 border-l border-[var(--ps-border-subtle)] whitespace-nowrap shrink-0">
+              <span className="text-[var(--ps-text-muted)]">Mode</span>
+              <select
+                aria-label="Sponge tool mode"
+                value={spongeMode}
+                onChange={(e) => onChangeSpongeMode(e.target.value as SpongeMode)}
+                className="bg-[var(--ps-bg-control)] border border-[var(--ps-border-subtle)] rounded px-1.5 py-0.5 text-[10.5px]"
+              >
+                <option value="saturate">Saturate (+Color)</option>
+                <option value="desaturate">Desaturate (-Color)</option>
+              </select>
+            </label>
+          )}
+
+          {/* Cursor / Crosshair Style Quick Selector */}
           <label className="hidden lg:flex items-center gap-1 pl-2 border-l border-[var(--ps-border-subtle)] whitespace-nowrap shrink-0">
+            <span className="text-[var(--ps-text-muted)]">Cursor</span>
+            <select
+              aria-label="Brush cursor style"
+              data-testid="options-cursor-style"
+              value={cursorStyle}
+              onChange={(e) => onChangeCursorStyle(e.target.value as CursorStyle)}
+              className="bg-[var(--ps-bg-control)] border border-[var(--ps-border-subtle)] rounded px-1.5 py-0.5 text-[10.5px]"
+            >
+              {CURSOR_STYLE_OPTIONS.map((opt) => (
+                <option key={opt.id} value={opt.id}>
+                  {opt.shortLabel}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          {/* Symmetry Mirror Drawing Mode */}
+          <label className="hidden xl:flex items-center gap-1 pl-2 border-l border-[var(--ps-border-subtle)] whitespace-nowrap shrink-0">
             <span className="text-[var(--ps-text-muted)]">Symmetry</span>
             <select
               aria-label="Symmetry mirror mode"
@@ -408,6 +475,8 @@ export const OptionsBar: React.FC<OptionsBarProps> = ({
               <option value="horizontal">Horizontal</option>
               <option value="quad">Quad Mirror</option>
               <option value="radial6">Radial 6-Fold</option>
+              <option value="radial8">Radial 8-Fold</option>
+              <option value="snowflake">Krita Snowflake (12×)</option>
             </select>
           </label>
 
@@ -729,6 +798,20 @@ export const OptionsBar: React.FC<OptionsBarProps> = ({
             className="flex items-center gap-1 px-2 py-0.5 rounded bg-[var(--ps-bg-control)] hover:bg-[var(--ps-bg-control-hover)] cursor-pointer"
           >
             <Maximize2 className="w-3 h-3" /> Fit Screen
+          </button>
+        </div>
+      )}
+
+      {activeTool === 'rotate-view' && (
+        <div className="flex items-center gap-2 whitespace-nowrap shrink-0">
+          <span className="text-[var(--ps-text-muted)]">Drag canvas to rotate view</span>
+          <span className="font-mono-num text-[var(--ps-text)]">{Math.round(viewRotationDeg)}°</span>
+          <button
+            type="button"
+            onClick={() => onChangeViewRotation(0)}
+            className="flex items-center gap-1 px-2 py-0.5 rounded bg-[var(--ps-bg-control)] hover:bg-[var(--ps-bg-control-hover)] cursor-pointer"
+          >
+            <RotateCcw className="w-3 h-3" /> Reset 0°
           </button>
         </div>
       )}

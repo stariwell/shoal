@@ -1,244 +1,465 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { X } from 'lucide-react';
+import { RotateCcw, X } from 'lucide-react';
 import type { FilterDialogType } from '../types/editor';
 import {
   applyBrightnessContrast,
+  applyChromaticAberration,
   applyColorBalance,
   applyEmboss,
   applyGaussianBlur,
+  applyHalftone,
+  applyHighPass,
   applyHueSaturation,
   applyLevels,
   applyMotionBlur,
   applyNoise,
+  applyOffset,
+  applyOilPaint,
   applyPixelate,
   applyPosterize,
-  applySharpen,
+  applyRadialBlur,
+  applySurfaceBlur,
   applyThreshold,
+  applyUnsharpMask,
   applyVignette,
 } from '../engine/filters';
 
 export interface FilterParams {
-  p1: number;
-  p2: number;
-  p3: number;
+  radius: number;
+  distance: number;
+  angle: number;
+  amount: number;
+  threshold: number;
+  monochrome: boolean;
+  cellSize: number;
+  strength: number;
+  brightness: number;
+  contrast: number;
+  hue: number;
+  saturation: number;
+  lightness: number;
+  inBlack: number;
+  inWhite: number;
+  gamma: number;
+  cyanRed: number;
+  magentaGreen: number;
+  yellowBlue: number;
+  levels: number;
+  radialMode: 'zoom' | 'spin';
+  offsetX: number;
+  offsetY: number;
 }
 
-interface FilterSpec {
-  title: string;
-  sliders: Array<{ key: keyof FilterParams; label: string; min: number; max: number; step?: number; defaultVal: number; unit?: string }>;
-}
-
-const FILTER_SPECS: Record<FilterDialogType, FilterSpec> = {
-  'gaussian-blur': {
-    title: 'Gaussian Blur',
-    sliders: [{ key: 'p1', label: 'Radius', min: 0, max: 25, defaultVal: 4, unit: 'px' }],
-  },
-  'motion-blur': {
-    title: 'Motion Blur',
-    sliders: [
-      { key: 'p1', label: 'Distance', min: 1, max: 32, defaultVal: 10, unit: 'px' },
-      { key: 'p2', label: 'Angle', min: -180, max: 180, defaultVal: 0, unit: '°' },
-    ],
-  },
-  sharpen: {
-    title: 'Unsharp Mask / Sharpen',
-    sliders: [{ key: 'p1', label: 'Amount', min: 0, max: 100, defaultVal: 45, unit: '%' }],
-  },
-  noise: {
-    title: 'Add Noise',
-    sliders: [
-      { key: 'p1', label: 'Amount', min: 0, max: 100, defaultVal: 20, unit: '%' },
-      { key: 'p2', label: 'Monochromatic (0=RGB, 1=Mono)', min: 0, max: 1, defaultVal: 1 },
-    ],
-  },
-  pixelate: {
-    title: 'Mosaic Pixelate',
-    sliders: [{ key: 'p1', label: 'Cell Size', min: 2, max: 64, defaultVal: 12, unit: 'px' }],
-  },
-  emboss: {
-    title: 'Emboss',
-    sliders: [{ key: 'p1', label: 'Strength', min: 10, max: 100, defaultVal: 60, unit: '%' }],
-  },
-  vignette: {
-    title: 'Lens Vignette',
-    sliders: [
-      { key: 'p1', label: 'Strength', min: 0, max: 100, defaultVal: 55, unit: '%' },
-      { key: 'p2', label: 'Radius', min: 10, max: 100, defaultVal: 65, unit: '%' },
-    ],
-  },
-  'brightness-contrast': {
-    title: 'Brightness / Contrast',
-    sliders: [
-      { key: 'p1', label: 'Brightness', min: -100, max: 100, defaultVal: 10 },
-      { key: 'p2', label: 'Contrast', min: -100, max: 100, defaultVal: 15 },
-    ],
-  },
-  'hue-saturation': {
-    title: 'Hue / Saturation',
-    sliders: [
-      { key: 'p1', label: 'Hue', min: -180, max: 180, defaultVal: 0, unit: '°' },
-      { key: 'p2', label: 'Saturation', min: -100, max: 100, defaultVal: 20 },
-      { key: 'p3', label: 'Lightness', min: -100, max: 100, defaultVal: 0 },
-    ],
-  },
-  levels: {
-    title: 'Levels',
-    sliders: [
-      { key: 'p1', label: 'Black Point', min: 0, max: 200, defaultVal: 12 },
-      { key: 'p2', label: 'Gamma', min: 0.2, max: 3.0, step: 0.05, defaultVal: 1.0 },
-      { key: 'p3', label: 'White Point', min: 55, max: 255, defaultVal: 245 },
-    ],
-  },
-  'color-balance': {
-    title: 'Color Balance',
-    sliders: [
-      { key: 'p1', label: 'Cyan — Red', min: -100, max: 100, defaultVal: 0 },
-      { key: 'p2', label: 'Magenta — Green', min: -100, max: 100, defaultVal: 0 },
-      { key: 'p3', label: 'Yellow — Blue', min: -100, max: 100, defaultVal: 0 },
-    ],
-  },
-  threshold: {
-    title: 'Threshold',
-    sliders: [{ key: 'p1', label: 'Threshold Level', min: 0, max: 255, defaultVal: 128 }],
-  },
-  posterize: {
-    title: 'Posterize',
-    sliders: [{ key: 'p1', label: 'Levels', min: 2, max: 16, defaultVal: 5 }],
-  },
+const DEFAULT_PARAMS: FilterParams = {
+  radius: 6,
+  distance: 14,
+  angle: 0,
+  amount: 90,
+  threshold: 0,
+  monochrome: true,
+  cellSize: 12,
+  strength: 55,
+  brightness: 0,
+  contrast: 0,
+  hue: 0,
+  saturation: 0,
+  lightness: 0,
+  inBlack: 0,
+  inWhite: 255,
+  gamma: 1,
+  cyanRed: 0,
+  magentaGreen: 0,
+  yellowBlue: 0,
+  levels: 6,
+  radialMode: 'zoom',
+  offsetX: 128,
+  offsetY: 128,
 };
+
+function getInitialParams(type: FilterDialogType): FilterParams {
+  if (type === 'high-pass') return { ...DEFAULT_PARAMS, radius: 4 };
+  if (type === 'radial-blur') return { ...DEFAULT_PARAMS, amount: 28, radialMode: 'zoom' };
+  if (type === 'surface-blur') return { ...DEFAULT_PARAMS, radius: 4, threshold: 26 };
+  if (type === 'sharpen') return { ...DEFAULT_PARAMS, amount: 110, radius: 2, threshold: 4 };
+  if (type === 'halftone') return { ...DEFAULT_PARAMS, cellSize: 8, angle: 45, monochrome: false };
+  if (type === 'chromatic-aberration') return { ...DEFAULT_PARAMS, distance: 6, angle: 0 };
+  if (type === 'oil-paint') return { ...DEFAULT_PARAMS, radius: 3 };
+  if (type === 'offset') return { ...DEFAULT_PARAMS, offsetX: 128, offsetY: 128 };
+  if (type === 'threshold') return { ...DEFAULT_PARAMS, threshold: 128 };
+  return { ...DEFAULT_PARAMS };
+}
 
 export function runFilterOnPixels(
   type: FilterDialogType,
   data: Uint8ClampedArray,
   width: number,
   height: number,
-  params: FilterParams,
+  p: FilterParams,
 ): Uint8ClampedArray {
   switch (type) {
     case 'gaussian-blur':
-      return applyGaussianBlur(data, width, height, params.p1);
+      return applyGaussianBlur(data, width, height, p.radius);
     case 'motion-blur':
-      return applyMotionBlur(data, width, height, params.p1, params.p2);
+      return applyMotionBlur(data, width, height, p.distance, p.angle);
+    case 'radial-blur':
+      return applyRadialBlur(data, width, height, p.amount, p.radialMode);
+    case 'surface-blur':
+      return applySurfaceBlur(data, width, height, p.radius, p.threshold);
     case 'sharpen':
-      return applySharpen(data, width, height, params.p1);
+      return applyUnsharpMask(data, width, height, p.amount, p.radius, p.threshold);
+    case 'high-pass':
+      return applyHighPass(data, width, height, p.radius);
     case 'noise':
-      return applyNoise(data, params.p1, params.p2 >= 1);
+      return applyNoise(data, p.amount, p.monochrome);
     case 'pixelate':
-      return applyPixelate(data, width, height, params.p1);
+      return applyPixelate(data, width, height, p.cellSize);
+    case 'halftone':
+      return applyHalftone(data, width, height, p.cellSize, p.angle, p.monochrome);
+    case 'chromatic-aberration':
+      return applyChromaticAberration(data, width, height, p.distance, p.angle);
+    case 'oil-paint':
+      return applyOilPaint(data, width, height, p.radius);
+    case 'offset':
+      return applyOffset(data, width, height, p.offsetX, p.offsetY);
     case 'emboss':
-      return applyEmboss(data, width, height, params.p1);
+      return applyEmboss(data, width, height, p.strength);
     case 'vignette':
-      return applyVignette(data, width, height, params.p1, params.p2);
+      return applyVignette(data, width, height, p.strength, p.radius * 4 + 20);
     case 'brightness-contrast':
-      return applyBrightnessContrast(data, params.p1, params.p2);
+      return applyBrightnessContrast(data, p.brightness, p.contrast);
     case 'hue-saturation':
-      return applyHueSaturation(data, params.p1, params.p2, params.p3);
+      return applyHueSaturation(data, p.hue, p.saturation, p.lightness);
     case 'levels':
-      return applyLevels(data, params.p1, params.p2, params.p3);
+      return applyLevels(data, p.inBlack, p.inWhite, p.gamma);
     case 'color-balance':
-      return applyColorBalance(data, params.p1, params.p2, params.p3);
+      return applyColorBalance(data, p.cyanRed, p.magentaGreen, p.yellowBlue);
     case 'threshold':
-      return applyThreshold(data, params.p1);
+      return applyThreshold(data, p.threshold);
     case 'posterize':
-      return applyPosterize(data, params.p1);
+      return applyPosterize(data, p.levels);
+    default:
+      return data;
   }
 }
 
+const TITLES: Record<FilterDialogType, string> = {
+  'gaussian-blur': 'Gaussian Blur',
+  'motion-blur': 'Motion Blur',
+  'radial-blur': 'Radial Blur',
+  'surface-blur': 'Surface Blur (Edge-Preserving)',
+  sharpen: 'Unsharp Mask (Sharpen)',
+  'high-pass': 'High Pass (Frequency Separation)',
+  noise: 'Add Noise',
+  pixelate: 'Mosaic Pixelate',
+  halftone: 'Halftone Screen Pattern',
+  'chromatic-aberration': 'Chromatic Aberration (RGB Split)',
+  'oil-paint': 'Oil Paint (Kuwahara Stylize)',
+  offset: 'Offset (Seamless Tile Wrap)',
+  emboss: 'Emboss',
+  vignette: 'Lens Vignette',
+  'brightness-contrast': 'Brightness / Contrast',
+  'hue-saturation': 'Hue / Saturation',
+  levels: 'Levels',
+  'color-balance': 'Color Balance',
+  threshold: 'Threshold',
+  posterize: 'Posterize',
+};
+
 interface FilterModalProps {
-  filterType: FilterDialogType;
+  type: FilterDialogType;
   sourceCanvas: HTMLCanvasElement;
   onApply: (type: FilterDialogType, params: FilterParams, title: string) => void;
   onClose: () => void;
 }
 
-export const FilterModal: React.FC<FilterModalProps> = ({ filterType, sourceCanvas, onApply, onClose }) => {
-  const spec = FILTER_SPECS[filterType];
-  const [params, setParams] = useState<FilterParams>(() => {
-    const init: FilterParams = { p1: 0, p2: 0, p3: 0 };
-    spec.sliders.forEach((s) => {
-      init[s.key] = s.defaultVal;
-    });
-    return init;
-  });
+export const FilterModal: React.FC<FilterModalProps> = ({ type, sourceCanvas, onApply, onClose }) => {
+  const [params, setParams] = useState<FilterParams>(() => getInitialParams(type));
+  const [showOriginal, setShowOriginal] = useState(false);
   const previewRef = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
-    const c = previewRef.current;
-    if (!c) return;
-    const maxW = 380;
-    const scale = Math.min(1, maxW / Math.max(1, sourceCanvas.width));
+    setParams(getInitialParams(type));
+  }, [type]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  useEffect(() => {
+    const canvas = previewRef.current;
+    if (!canvas) return;
+    const maxW = 360;
+    const maxH = 220;
+    const scale = Math.min(maxW / Math.max(1, sourceCanvas.width), maxH / Math.max(1, sourceCanvas.height), 1);
     const pw = Math.max(1, Math.round(sourceCanvas.width * scale));
     const ph = Math.max(1, Math.round(sourceCanvas.height * scale));
-    c.width = pw;
-    c.height = ph;
-    const ctx = c.getContext('2d', { willReadFrequently: true });
+    canvas.width = pw;
+    canvas.height = ph;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) return;
+    ctx.clearRect(0, 0, pw, ph);
     ctx.drawImage(sourceCanvas, 0, 0, pw, ph);
-    const img = ctx.getImageData(0, 0, pw, ph);
-    const processed = runFilterOnPixels(filterType, img.data, pw, ph, params);
-    ctx.putImageData(new ImageData(new Uint8ClampedArray(processed), pw, ph), 0, 0);
-  }, [filterType, sourceCanvas, params]);
+    if (!showOriginal) {
+      const img = ctx.getImageData(0, 0, pw, ph);
+      // Scale spatial offsets proportionally for preview accuracy
+      const previewParams: FilterParams =
+        type === 'offset'
+          ? {
+              ...params,
+              offsetX: Math.round(params.offsetX * scale),
+              offsetY: Math.round(params.offsetY * scale),
+            }
+          : params;
+      const filtered = runFilterOnPixels(type, img.data, pw, ph, previewParams);
+      img.data.set(filtered);
+      ctx.putImageData(img, 0, 0);
+    }
+  }, [type, sourceCanvas, params, showOriginal]);
+
+  const set = <K extends keyof FilterParams>(key: K, val: FilterParams[K]) => {
+    setParams((prev) => ({ ...prev, [key]: val }));
+  };
+
+  const slider = (
+    label: string,
+    key: keyof FilterParams,
+    min: number,
+    max: number,
+    step = 1,
+    suffix = '',
+  ) => (
+    <label key={String(key)} className="block space-y-1">
+      <div className="flex justify-between text-[11px]">
+        <span className="text-[var(--ps-text-muted)]">{label}</span>
+        <span className="font-mono-num">
+          {String(params[key])}
+          {suffix}
+        </span>
+      </div>
+      <input
+        type="range"
+        min={min}
+        max={max}
+        step={step}
+        value={Number(params[key])}
+        onChange={(e) => set(key, Number(e.target.value) as never)}
+        className="w-full ps-slider"
+      />
+    </label>
+  );
 
   return (
     <div
       role="dialog"
       aria-modal="true"
-      aria-label={spec.title}
+      aria-label={TITLES[type]}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
     >
       <div className="w-full max-w-md bg-[var(--ps-bg-panel)] border border-[var(--ps-border-subtle)] rounded-md shadow-2xl overflow-hidden">
         <div className="px-4 py-2.5 bg-[var(--ps-bg-panel-header)] border-b border-[var(--ps-border)] flex items-center justify-between">
-          <h2 className="text-xs font-semibold">{spec.title}</h2>
+          <h2 className="text-xs font-semibold text-[var(--ps-text)]">{TITLES[type]}</h2>
           <button
             type="button"
             aria-label="Close filter dialog"
             onClick={onClose}
-            className="text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
+            className="text-[var(--ps-text-muted)] hover:text-white cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="p-4 space-y-4">
-          <div className="bg-[var(--ps-bg-app)] border border-[var(--ps-border)] rounded p-2 flex items-center justify-center ps-checkerboard min-h-[160px]">
-            <canvas ref={previewRef} className="max-w-full max-h-[210px] rounded shadow" />
+        <div className="p-4 space-y-3">
+          {/* Live Split/Before Preview */}
+          <div className="bg-[var(--ps-bg-app)] border border-[var(--ps-border)] rounded p-2 flex flex-col items-center gap-1.5">
+            <canvas
+              ref={previewRef}
+              className="max-w-full max-h-[210px] ps-checkerboard border border-black/40 rounded-sm"
+            />
+            <div className="w-full flex items-center justify-between text-[10px] text-[var(--ps-text-muted)]">
+              <span>Live Filter Preview</span>
+              <button
+                type="button"
+                onMouseDown={() => setShowOriginal(true)}
+                onMouseUp={() => setShowOriginal(false)}
+                onMouseLeave={() => setShowOriginal(false)}
+                onClick={() => setShowOriginal((v) => !v)}
+                className="px-2 py-0.5 rounded bg-[var(--ps-bg-control)] hover:bg-[var(--ps-bg-control-hover)] text-[var(--ps-text)] cursor-pointer"
+              >
+                {showOriginal ? 'Showing Original' : 'Compare Original'}
+              </button>
+            </div>
           </div>
 
-          <div className="space-y-3">
-            {spec.sliders.map((s) => (
-              <label key={s.key} className="block space-y-1 text-xs">
-                <div className="flex items-center justify-between">
-                  <span className="text-[var(--ps-text-muted)]">{s.label}</span>
-                  <span className="font-mono-num text-[var(--ps-text)]">
-                    {params[s.key]}
-                    {s.unit || ''}
-                  </span>
+          {/* Filter-specific Controls */}
+          <div className="space-y-2.5">
+            {type === 'gaussian-blur' && slider('Radius', 'radius', 1, 30, 1, 'px')}
+            {type === 'motion-blur' && (
+              <>
+                {slider('Distance', 'distance', 1, 50, 1, 'px')}
+                {slider('Angle', 'angle', 0, 360, 1, '°')}
+              </>
+            )}
+            {type === 'radial-blur' && (
+              <>
+                <div className="flex items-center gap-1.5">
+                  {(['zoom', 'spin'] as const).map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => set('radialMode', m)}
+                      className={`flex-1 py-1.5 rounded text-[11px] font-medium capitalize cursor-pointer border ${
+                        params.radialMode === m
+                          ? 'bg-[var(--ps-accent)] text-white border-[var(--ps-accent-bright)]'
+                          : 'bg-[var(--ps-bg-control)] text-[var(--ps-text)] border-[var(--ps-border-subtle)]'
+                      }`}
+                    >
+                      {m} Blur
+                    </button>
+                  ))}
                 </div>
-                <input
-                  type="range"
-                  min={s.min}
-                  max={s.max}
-                  step={s.step || 1}
-                  value={params[s.key]}
-                  onChange={(e) => setParams((prev) => ({ ...prev, [s.key]: Number(e.target.value) }))}
-                  className="w-full ps-slider"
-                />
-              </label>
-            ))}
+                {slider('Amount', 'amount', 1, 100, 1, '%')}
+              </>
+            )}
+            {type === 'surface-blur' && (
+              <>
+                {slider('Radius', 'radius', 1, 12, 1, 'px')}
+                {slider('Edge Threshold', 'threshold', 5, 100, 1, ' levels')}
+              </>
+            )}
+            {type === 'sharpen' && (
+              <>
+                {slider('Amount', 'amount', 10, 300, 5, '%')}
+                {slider('Radius', 'radius', 1, 10, 1, 'px')}
+                {slider('Threshold', 'threshold', 0, 64, 1, ' levels')}
+              </>
+            )}
+            {type === 'high-pass' && (
+              <>
+                {slider('Radius', 'radius', 1, 40, 1, 'px')}
+                <p className="text-[10px] text-[var(--ps-text-muted)]">
+                  Tip: Duplicate your layer, run High Pass (2–6px), and set Blend Mode to Overlay or Soft Light for razor-sharp detail.
+                </p>
+              </>
+            )}
+            {type === 'noise' && (
+              <>
+                {slider('Amount', 'amount', 1, 100, 1, '%')}
+                <label className="flex items-center gap-2 text-xs cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={params.monochrome}
+                    onChange={(e) => set('monochrome', e.target.checked)}
+                  />
+                  <span>Monochromatic Film Grain</span>
+                </label>
+              </>
+            )}
+            {type === 'pixelate' && slider('Cell Size', 'cellSize', 2, 64, 1, 'px')}
+            {type === 'halftone' && (
+              <>
+                {slider('Dot Screen Size', 'cellSize', 3, 24, 1, 'px')}
+                {slider('Screen Angle', 'angle', 0, 90, 1, '°')}
+                <label className="flex items-center gap-2 text-xs cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={params.monochrome}
+                    onChange={(e) => set('monochrome', e.target.checked)}
+                  />
+                  <span>Manga Monochrome Ink Dots</span>
+                </label>
+              </>
+            )}
+            {type === 'chromatic-aberration' && (
+              <>
+                {slider('RGB Fringe Shift', 'distance', 1, 28, 1, 'px')}
+                {slider('Prism Angle', 'angle', 0, 360, 1, '°')}
+              </>
+            )}
+            {type === 'oil-paint' && slider('Brush Stylization Radius', 'radius', 1, 6, 1, 'px')}
+            {type === 'offset' && (
+              <>
+                {slider('Horizontal Wrap', 'offsetX', -Math.round(sourceCanvas.width / 2), Math.round(sourceCanvas.width / 2), 1, 'px')}
+                {slider('Vertical Wrap', 'offsetY', -Math.round(sourceCanvas.height / 2), Math.round(sourceCanvas.height / 2), 1, 'px')}
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setParams((prev) => ({
+                        ...prev,
+                        offsetX: Math.round(sourceCanvas.width / 2),
+                        offsetY: Math.round(sourceCanvas.height / 2),
+                      }))
+                    }
+                    className="px-2 py-1 rounded bg-[var(--ps-bg-control)] hover:bg-[var(--ps-bg-control-hover)] text-[10.5px] cursor-pointer"
+                  >
+                    Center Seam (50% / 50%)
+                  </button>
+                </div>
+              </>
+            )}
+            {type === 'emboss' && slider('Relief Strength', 'strength', 5, 100, 1, '%')}
+            {type === 'vignette' && (
+              <>
+                {slider('Strength', 'strength', 0, 100, 1, '%')}
+                {slider('Spread', 'radius', 1, 20, 1)}
+              </>
+            )}
+            {type === 'brightness-contrast' && (
+              <>
+                {slider('Brightness', 'brightness', -100, 100, 1)}
+                {slider('Contrast', 'contrast', -100, 100, 1)}
+              </>
+            )}
+            {type === 'hue-saturation' && (
+              <>
+                {slider('Hue', 'hue', -180, 180, 1, '°')}
+                {slider('Saturation', 'saturation', -100, 100, 1)}
+                {slider('Lightness', 'lightness', -100, 100, 1)}
+              </>
+            )}
+            {type === 'levels' && (
+              <>
+                {slider('Input Shadows (Black)', 'inBlack', 0, 200, 1)}
+                {slider('Midtones (Gamma)', 'gamma', 0.2, 3.0, 0.05)}
+                {slider('Input Highlights (White)', 'inWhite', 55, 255, 1)}
+              </>
+            )}
+            {type === 'color-balance' && (
+              <>
+                {slider('Cyan — Red', 'cyanRed', -100, 100, 1)}
+                {slider('Magenta — Green', 'magentaGreen', -100, 100, 1)}
+                {slider('Yellow — Blue', 'yellowBlue', -100, 100, 1)}
+              </>
+            )}
+            {type === 'threshold' && slider('Threshold Level', 'threshold', 1, 254, 1)}
+            {type === 'posterize' && slider('Color Levels', 'levels', 2, 16, 1)}
           </div>
+        </div>
 
-          <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--ps-border)]">
+        <div className="px-4 py-2.5 bg-[var(--ps-bg-panel-header)] border-t border-[var(--ps-border)] flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => setParams(getInitialParams(type))}
+            className="flex items-center gap-1 px-2.5 py-1.5 text-xs rounded bg-[var(--ps-bg-control)] hover:bg-[var(--ps-bg-control-hover)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
+          >
+            <RotateCcw className="w-3 h-3" /> Reset
+          </button>
+          <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={onClose}
-              className="px-3.5 py-1.5 text-xs rounded bg-[var(--ps-bg-control)] hover:bg-[var(--ps-bg-control-hover)] cursor-pointer"
+              className="px-3 py-1.5 text-xs rounded bg-[var(--ps-bg-control)] hover:bg-[var(--ps-bg-control-hover)] cursor-pointer"
             >
               Cancel
             </button>
             <button
               type="button"
-              onClick={() => onApply(filterType, params, spec.title)}
-              className="px-4 py-1.5 text-xs font-medium rounded bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-white cursor-pointer"
+              onClick={() => onApply(type, params, TITLES[type])}
+              className="px-4 py-1.5 text-xs font-semibold rounded bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-white cursor-pointer"
             >
               Apply Filter
             </button>

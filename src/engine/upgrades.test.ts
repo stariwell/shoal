@@ -37,8 +37,8 @@ function makeCircularAlphaMask(width: number, height: number): Uint8Array {
 }
 
 describe('Live Non-Destructive Adjustment Layers (adjustments.ts)', () => {
-  it('exposes all 10 adjustment kinds with labels and valid defaults', () => {
-    assert.equal(ALL_ADJUSTMENT_KINDS.length, 10);
+  it('exposes all 11 adjustment kinds with labels and valid defaults', () => {
+    assert.equal(ALL_ADJUSTMENT_KINDS.length, 11);
     for (const kind of ALL_ADJUSTMENT_KINDS) {
       assert.ok(ADJUSTMENT_LABELS[kind].length > 0);
       const data = createDefaultAdjustmentData(kind);
@@ -107,6 +107,17 @@ describe('Live Non-Destructive Adjustment Layers (adjustments.ts)', () => {
     applyAdjustmentToPixels(thresh, { ...createDefaultAdjustmentData('threshold'), threshold: 128 });
     assert.equal(thresh[0], 0);
     assert.equal(thresh[4], 255);
+
+    // Gradient Map (dark -> shadow, bright -> highlight)
+    const gm = new Uint8ClampedArray([10, 10, 10, 255, 250, 250, 250, 255]);
+    applyAdjustmentToPixels(gm, {
+      ...createDefaultAdjustmentData('gradient-map'),
+      gradientShadow: '#0000ff',
+      gradientMidtone: '#00ff00',
+      gradientHighlight: '#ff0000',
+    });
+    assert.ok(gm[2] > gm[0]); // dark pixel mapped toward blue shadow
+    assert.ok(gm[4] > gm[6]); // bright pixel mapped toward red highlight
   });
 });
 
@@ -154,11 +165,11 @@ describe('Native Adobe .ABR Binary Brush Parser (abr.ts)', () => {
 
 describe('Workspace Edge-Drag Resizing State (workspaceLayout.ts)', () => {
   it('clamps toolbar width, inspector width, and dock section heights to ergonomic bounds', () => {
-    assert.equal(clampToolbarWidth(10), 38);
+    assert.equal(clampToolbarWidth(10), 34);
     assert.equal(clampToolbarWidth(999), 136);
     assert.equal(clampToolbarWidth(72.6), 73);
 
-    assert.equal(clampInspectorWidth(100), 228);
+    assert.equal(clampInspectorWidth(100), 220);
     assert.equal(clampInspectorWidth(900), 540);
     assert.equal(clampInspectorWidth(340), 340);
 
@@ -189,7 +200,7 @@ describe('Workspace Edge-Drag Resizing State (workspaceLayout.ts)', () => {
       sectionHeights: { 'navigator-color': 9999 },
     });
     assert.equal(sanitized.toolbarWidth, 136);
-    assert.equal(sanitized.inspectorWidth, 228);
+    assert.equal(sanitized.inspectorWidth, 220);
     assert.equal(sanitized.sectionHeights['navigator-color'], 560);
   });
 });

@@ -6,14 +6,15 @@ import {
   HardDrive,
   LayoutGrid,
   Menu,
-  Palette,
   PanelRight,
   RotateCcw,
   Search,
+  Settings,
   Users,
   WifiOff,
 } from 'lucide-react';
-import type { AuthUser, FilterDialogType, LocaleCode } from '../types/editor';
+import type { AuthUser, CursorStyle, FilterDialogType, LocaleCode } from '../types/editor';
+import { CURSOR_STYLE_OPTIONS } from '../engine/cursorPreview';
 import {
   WORKSPACE_PRESETS,
   type WorkspaceLayoutState,
@@ -26,6 +27,7 @@ import { ShoalLogo } from './ShoalLogo';
 export interface MenuActionHandlers {
   onNewDocument: () => void;
   onOpenFile: () => void;
+  onPlaceFileAsLayer: () => void;
   onSaveCloud: () => void;
   onSaveOffline: () => void;
   onExportPsd: () => void;
@@ -44,12 +46,14 @@ export interface MenuActionHandlers {
   onFillBackground: () => void;
   onContentAwareFill: () => void;
   onOpenShortcuts: () => void;
+  onOpenCustomizeToolbar: () => void;
   onOpenPreferences: () => void;
   onOpenCameraRaw: () => void;
   onOpenCurves: () => void;
   onOpenLiquify: () => void;
   onOpenImageSize: () => void;
   onOpenCanvasSize: () => void;
+  onCropToSelection: () => void;
   onOpenFilter: (type: FilterDialogType) => void;
   onQuickFilter: (kind: 'invert' | 'grayscale' | 'sepia' | 'find-edges' | 'auto-contrast') => void;
   onFlipCanvas: (dir: 'horizontal' | 'vertical') => void;
@@ -60,9 +64,12 @@ export interface MenuActionHandlers {
   onAddOrToggleMask: () => void;
   onToggleAlphaLock: () => void;
   onToggleClippingMask: () => void;
+  onRasterizeLayer: () => void;
   onDuplicateLayer: () => void;
   onDeleteLayer: () => void;
   onMergeDown: () => void;
+  onMergeVisible: () => void;
+  onStampVisible: () => void;
   onFlattenImage: () => void;
   onOpenVectorTrace: () => void;
   onLoadTracingRef: () => void;
@@ -78,6 +85,7 @@ export interface MenuActionHandlers {
   onToggleViewFlip: () => void;
   onToggleGrayscaleProof: () => void;
   onResetViewRotation: () => void;
+  onChangeCursorStyle: (style: CursorStyle) => void;
   onSelectWorkspacePreset: (preset: WorkspacePresetId) => void;
   onSwapWorkspaceSides: () => void;
   onToggleFloatingBar: () => void;
@@ -86,6 +94,8 @@ export interface MenuActionHandlers {
   onToggleRightPanel: () => void;
   onOpenCollabModal: () => void;
   onSwitchRightTab: (tab: string) => void;
+  onPurgeMemory?: () => void;
+  onToggleMobileWorkspace?: () => void;
   onOpenDocsHelp: () => void;
 }
 
@@ -107,6 +117,7 @@ interface MenuBarProps {
   showGrid: boolean;
   viewFlipX: boolean;
   grayscaleProof: boolean;
+  cursorStyle: CursorStyle;
   showRightPanel: boolean;
   workspaceLayout: WorkspaceLayoutState;
   isOnline: boolean;
@@ -125,6 +136,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({
   showGrid,
   viewFlipX,
   grayscaleProof,
+  cursorStyle,
   showRightPanel,
   workspaceLayout,
   isOnline,
@@ -170,6 +182,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({
       items: [
         { label: t.actions.newDoc, shortcut: 'Ctrl+N', onClick: handlers.onNewDocument },
         { label: t.actions.openFile, shortcut: 'Ctrl+O', onClick: handlers.onOpenFile },
+        { label: 'Place Embedded (Import as Layer)...', shortcut: 'Shift+Ctrl+P', onClick: handlers.onPlaceFileAsLayer },
         { label: 'Load Tracing Reference Image...', onClick: handlers.onLoadTracingRef },
         { label: 'Local Vault & Cloud Documents...', onClick: handlers.onOpenCloudModal },
         { divider: true },
@@ -191,7 +204,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({
         { divider: true },
         { label: 'Cut', shortcut: 'Ctrl+X', onClick: handlers.onCut },
         { label: 'Copy', shortcut: 'Ctrl+C', onClick: handlers.onCopy },
-        { label: 'Paste', shortcut: 'Ctrl+V', onClick: handlers.onPaste },
+        { label: 'Paste (or Clipboard Image)', shortcut: 'Ctrl+V', onClick: handlers.onPaste },
         { divider: true },
         { label: 'Free Transform', shortcut: 'Ctrl+T', onClick: handlers.onFreeTransform },
         { label: 'Content-Aware Fill...', shortcut: 'Shift+F5', onClick: handlers.onContentAwareFill },
@@ -200,8 +213,9 @@ export const MenuBar: React.FC<MenuBarProps> = ({
         { label: 'Clear Selection / Layer', shortcut: 'Delete', onClick: handlers.onClearLayer },
         { divider: true },
         { label: t.actions.shortcuts, onClick: handlers.onOpenShortcuts },
-        { label: t.actions.customizeToolbar, onClick: handlers.onOpenShortcuts },
-        { label: 'Themes & Studio Settings...', onClick: handlers.onOpenPreferences },
+        { label: t.actions.customizeToolbar, onClick: handlers.onOpenCustomizeToolbar },
+        { label: 'Purge RAM & Brush Caches...', onClick: handlers.onPurgeMemory },
+        { label: 'Studio Settings & Preferences...', onClick: handlers.onOpenPreferences },
       ],
     },
     {
@@ -223,6 +237,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({
         { label: 'Invert Colors', shortcut: 'Ctrl+I', onClick: () => handlers.onQuickFilter('invert') },
         { label: 'Warm Sepia Tone', onClick: () => handlers.onQuickFilter('sepia') },
         { divider: true },
+        { label: 'Crop to Selection', onClick: handlers.onCropToSelection },
         { label: 'Image Size...', shortcut: 'Alt+Ctrl+I', onClick: handlers.onOpenImageSize },
         { label: 'Canvas Size...', shortcut: 'Alt+Ctrl+C', onClick: handlers.onOpenCanvasSize },
         { label: 'Flip Canvas Horizontal', onClick: () => handlers.onFlipCanvas('horizontal') },
@@ -235,6 +250,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({
       label: t.menu.layer,
       items: [
         { label: 'New Raster Layer', shortcut: 'Shift+Ctrl+N', onClick: handlers.onAddLayer },
+        { label: 'Import Image / File as Layer...', shortcut: 'Shift+Ctrl+P', onClick: handlers.onPlaceFileAsLayer },
         { label: 'New Vector Layer', onClick: handlers.onAddVectorLayer },
         { label: 'New Type Layer', onClick: handlers.onAddTextLayer },
         { label: 'Add / Edit Layer Mask', onClick: handlers.onAddOrToggleMask },
@@ -242,9 +258,12 @@ export const MenuBar: React.FC<MenuBarProps> = ({
         { label: 'Create / Release Clipping Mask', shortcut: 'Alt+Ctrl+G', onClick: handlers.onToggleClippingMask },
         { divider: true },
         { label: 'Duplicate Layer', shortcut: 'Ctrl+J', onClick: handlers.onDuplicateLayer },
+        { label: 'Rasterize Active Layer', onClick: handlers.onRasterizeLayer },
         { label: 'Delete Layer', onClick: handlers.onDeleteLayer },
         { divider: true },
         { label: 'Merge Down', shortcut: 'Ctrl+E', onClick: handlers.onMergeDown },
+        { label: 'Merge Visible Layers', shortcut: 'Shift+Alt+Ctrl+M', onClick: handlers.onMergeVisible },
+        { label: 'Stamp Visible to New Layer', shortcut: 'Shift+Alt+Ctrl+E', onClick: handlers.onStampVisible },
         { label: 'Flatten Image', onClick: handlers.onFlattenImage },
       ],
     },
@@ -274,14 +293,22 @@ export const MenuBar: React.FC<MenuBarProps> = ({
         { divider: true },
         { label: 'Blur: Gaussian Blur...', onClick: () => handlers.onOpenFilter('gaussian-blur') },
         { label: 'Blur: Motion Blur...', onClick: () => handlers.onOpenFilter('motion-blur') },
+        { label: 'Blur: Radial Blur (Spin / Zoom)...', onClick: () => handlers.onOpenFilter('radial-blur') },
+        { label: 'Blur: Surface Blur (Edge-Preserving)...', onClick: () => handlers.onOpenFilter('surface-blur') },
         { divider: true },
         { label: 'Sharpen: Unsharp Mask...', onClick: () => handlers.onOpenFilter('sharpen') },
+        { label: 'Other: High Pass (Frequency Sep)...', onClick: () => handlers.onOpenFilter('high-pass') },
+        { label: 'Other: Offset (Seamless Tile Wrap)...', onClick: () => handlers.onOpenFilter('offset') },
+        { divider: true },
         { label: 'Noise: Add Noise...', onClick: () => handlers.onOpenFilter('noise') },
         { label: 'Pixelate: Mosaic...', onClick: () => handlers.onOpenFilter('pixelate') },
+        { label: 'Pixelate: Halftone Screen...', onClick: () => handlers.onOpenFilter('halftone') },
         { divider: true },
+        { label: 'Stylize: Oil Paint...', onClick: () => handlers.onOpenFilter('oil-paint') },
         { label: 'Stylize: Emboss...', onClick: () => handlers.onOpenFilter('emboss') },
         { label: 'Stylize: Find Edges', onClick: () => handlers.onQuickFilter('find-edges') },
-        { label: 'Lens Correction: Vignette...', onClick: () => handlers.onOpenFilter('vignette') },
+        { label: 'Lens: Chromatic Aberration...', onClick: () => handlers.onOpenFilter('chromatic-aberration') },
+        { label: 'Lens: Vignette...', onClick: () => handlers.onOpenFilter('vignette') },
       ],
     },
     {
@@ -299,6 +326,12 @@ export const MenuBar: React.FC<MenuBarProps> = ({
         { label: 'Flip View Horizontal (Non-Destructive)', shortcut: 'Shift+H', checked: viewFlipX, onClick: handlers.onToggleViewFlip },
         { label: 'Grayscale Value Check (Artist Proof)', shortcut: 'Shift+Y', checked: grayscaleProof, onClick: handlers.onToggleGrayscaleProof },
         { label: 'Reset Canvas View Rotation (0°)', onClick: handlers.onResetViewRotation },
+        { divider: true },
+        ...CURSOR_STYLE_OPTIONS.map((opt) => ({
+          label: `Cursor: ${opt.label}`,
+          checked: cursorStyle === opt.id,
+          onClick: () => handlers.onChangeCursorStyle(opt.id),
+        })),
       ],
     },
     {
@@ -310,6 +343,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({
         { label: t.panels.navigator, onClick: () => handlers.onSwitchRightTab('navigator') },
         { label: t.panels.color, onClick: () => handlers.onSwitchRightTab('color') },
         { label: t.panels.layers, onClick: () => handlers.onSwitchRightTab('layers') },
+        { label: t.panels.channels, onClick: () => handlers.onSwitchRightTab('channels') },
         { label: t.panels.properties, onClick: () => handlers.onSwitchRightTab('properties') },
         { label: t.panels.brushSettings, onClick: () => handlers.onSwitchRightTab('brush') },
         { label: t.panels.histogram, onClick: () => handlers.onSwitchRightTab('histogram') },
@@ -320,6 +354,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({
         { label: 'Floating Contextual Taskbar', checked: workspaceLayout.showFloatingBar, onClick: handlers.onToggleFloatingBar },
         { label: 'Tool Options Bar', checked: workspaceLayout.showOptionsBar, onClick: handlers.onToggleOptionsBar },
         { label: 'Swap Toolbar & Panels Left↔Right', onClick: handlers.onSwapWorkspaceSides },
+        { label: 'Mobile Touch Workspace Mode', onClick: handlers.onToggleMobileWorkspace },
         { label: 'Reset Workspace Layout (1-Click)', onClick: handlers.onResetWorkspaceLayout },
         { divider: true },
         { label: showRightPanel ? 'Hide Right Panels' : 'Show Right Panels', onClick: handlers.onToggleRightPanel },
@@ -347,7 +382,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({
       ref={barRef}
       role="menubar"
       aria-label="Application menu bar"
-      className="h-8 bg-[var(--ps-bg-app)] border-b border-[var(--ps-border)] flex items-center justify-between px-2 shrink-0 z-40 relative"
+      className="h-7 bg-[var(--ps-bg-app)] border-b border-[var(--ps-border)] flex items-center justify-between px-1.5 shrink-0 z-40 relative"
     >
       {/* Left: Brand Shoal icon + wordmark + Desktop Menus */}
       <div className="flex items-center gap-0.5 min-w-0">
@@ -355,10 +390,10 @@ export const MenuBar: React.FC<MenuBarProps> = ({
           type="button"
           onClick={handlers.onOpenCloudModal}
           aria-label="Shoal Home and Local Vault"
-          className="flex items-center gap-1.5 mr-2 px-1 py-0.5 rounded-[5px] hover:bg-[var(--ps-bg-control)] transition shrink-0 cursor-pointer"
+          className="flex items-center gap-1 mr-1.5 px-1 py-0.5 rounded-[4px] hover:bg-[var(--ps-bg-control)] transition shrink-0 cursor-pointer"
         >
-          <ShoalLogo size={22} />
-          <span className="text-[12px] font-bold tracking-tight text-[var(--ps-text)] hidden sm:inline">Shoal</span>
+          <ShoalLogo size={18} />
+          <span className="text-[11px] font-bold tracking-tight text-[var(--ps-text)] hidden sm:inline">Shoal</span>
         </button>
 
         {/* Mobile menu button */}
@@ -367,9 +402,9 @@ export const MenuBar: React.FC<MenuBarProps> = ({
           onClick={() => setMobileMenuOpen((v) => !v)}
           aria-label="Open application menu"
           aria-expanded={mobileMenuOpen}
-          className="md:hidden p-1.5 rounded text-[var(--ps-text)] hover:bg-[var(--ps-bg-control)]"
+          className="md:hidden p-1 rounded text-[var(--ps-text)] hover:bg-[var(--ps-bg-control)]"
         >
-          <Menu className="w-4 h-4" />
+          <Menu className="w-3.5 h-3.5" />
         </button>
 
         {/* Desktop menu triggers */}
@@ -385,7 +420,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({
                 onMouseEnter={() => {
                   if (openMenu && openMenu !== m.id) setOpenMenu(m.id);
                 }}
-                className={`px-2 py-1 text-[12px] leading-none rounded-[3px] whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                className={`px-1.5 py-0.5 text-[11px] leading-none rounded-[3px] whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                   openMenu === m.id
                     ? 'bg-[var(--ps-accent)] text-white'
                     : 'text-[var(--ps-text)] hover:bg-[var(--ps-bg-control)]'
@@ -434,10 +469,10 @@ export const MenuBar: React.FC<MenuBarProps> = ({
       </div>
 
       {/* Right: Offline indicator, PWA Install, Local Vault, Shared Workspace Switcher */}
-      <div className="flex items-center gap-1.5 shrink-0">
+      <div className="flex items-center gap-1 shrink-0">
         {!isOnline && (
-          <span className="flex items-center gap-1 text-[11px] text-amber-400 px-1.5 whitespace-nowrap">
-            <WifiOff className="w-3.5 h-3.5" />
+          <span className="flex items-center gap-1 text-[10.5px] text-amber-400 px-1 whitespace-nowrap">
+            <WifiOff className="w-3 h-3" />
             <span className="hidden sm:inline">{t.common.offline}</span>
           </span>
         )}
@@ -446,7 +481,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({
           <button
             type="button"
             onClick={() => (isInstallable ? install() : setShowIOSInstall(true))}
-            className="flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded bg-[var(--ps-bg-control)] hover:bg-[var(--ps-bg-control-hover)] text-[var(--ps-text)] whitespace-nowrap shrink-0 cursor-pointer"
+            className="flex items-center gap-1 px-1.5 py-0.5 text-[10.5px] font-medium rounded bg-[var(--ps-bg-control)] hover:bg-[var(--ps-bg-control-hover)] text-[var(--ps-text)] whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Download className="w-3 h-3" />
             <span className="hidden sm:inline">{t.actions.installApp}</span>
@@ -459,9 +494,9 @@ export const MenuBar: React.FC<MenuBarProps> = ({
           onClick={handlers.onOpenCommandPalette}
           aria-label="Open Command Palette (Ctrl+K)"
           title="Command Palette (Ctrl+K)"
-          className="hidden sm:flex items-center gap-1.5 px-2.5 py-0.5 text-[11px] rounded-full bg-[var(--ps-bg-control)] hover:bg-[var(--ps-bg-control-hover)] border border-[var(--ps-border-subtle)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          className="hidden sm:flex items-center gap-1 px-2 py-0.5 text-[10.5px] rounded-full bg-[var(--ps-bg-control)] hover:bg-[var(--ps-bg-control-hover)] border border-[var(--ps-border-subtle)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
         >
-          <Search className="w-3 h-3 text-[var(--ps-accent-bright)]" />
+          <Search className="w-2.5 h-2.5 text-[var(--ps-accent-bright)]" />
           <span className="hidden lg:inline">Search</span>
           <kbd className="text-[9px] font-mono-num opacity-75">Ctrl+K</kbd>
         </button>
@@ -477,13 +512,13 @@ export const MenuBar: React.FC<MenuBarProps> = ({
             aria-label="Workspace Layout Presets and Reset"
             aria-expanded={workspacePopoverOpen}
             title="Rearrange Workspace / Presets / Reset UI"
-            className={`flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`flex items-center gap-1 px-1.5 py-0.5 text-[10.5px] font-medium rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               workspacePopoverOpen
                 ? 'bg-[var(--ps-accent)] text-white'
                 : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-bg-control)]'
             }`}
           >
-            <LayoutGrid className="w-3.5 h-3.5" />
+            <LayoutGrid className="w-3 h-3" />
             <span className="hidden xl:inline">Layout</span>
           </button>
 
@@ -555,22 +590,22 @@ export const MenuBar: React.FC<MenuBarProps> = ({
         <button
           type="button"
           onClick={handlers.onOpenPreferences}
-          aria-label="Themes and Studio Settings"
-          title="Themes & Settings"
-          className="flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-bg-control)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          aria-label="Studio Settings and Preferences"
+          title="Studio Settings (Appearance, Cursors, Tablet, Performance)"
+          className="flex items-center gap-1 px-1.5 py-0.5 text-[10.5px] font-medium rounded text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-bg-control)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
         >
-          <Palette className="w-3.5 h-3.5 text-[var(--ps-accent-bright)]" />
-          <span className="hidden xl:inline">Themes</span>
+          <Settings className="w-3 h-3 text-[var(--ps-accent-bright)]" />
+          <span className="hidden xl:inline">Settings</span>
         </button>
 
         <button
           type="button"
           onClick={handlers.onOpenCloudModal}
           aria-label={user ? `Vault and account ${user.name}` : 'Local Vault and optional cloud backup'}
-          className="flex items-center gap-1.5 px-2 py-1 text-[11px] font-medium rounded text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-bg-control)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          className="flex items-center gap-1 px-1.5 py-0.5 text-[10.5px] font-medium rounded text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-bg-control)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
         >
-          {user ? <Cloud className="w-3.5 h-3.5 text-[var(--ps-accent-bright)]" /> : <HardDrive className="w-3.5 h-3.5" />}
-          <span className="hidden sm:inline max-w-[100px] truncate">{user ? user.name : 'Vault'}</span>
+          {user ? <Cloud className="w-3 h-3 text-[var(--ps-accent-bright)]" /> : <HardDrive className="w-3 h-3" />}
+          <span className="hidden sm:inline max-w-[92px] truncate">{user ? user.name : 'Vault'}</span>
         </button>
 
         {/* Workspace Switcher: Personal vs Shared Workspace (XXXX-XXXX) */}
@@ -578,7 +613,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({
           type="button"
           onClick={handlers.onOpenCollabModal}
           aria-label="Switch between Personal and Shared Workspace"
-          className={`flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold rounded-[4px] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+          className={`flex items-center gap-1 px-2 py-0.5 text-[10.5px] font-semibold rounded-[4px] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
             workspaceMode === 'shared'
               ? 'bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-white'
               : 'bg-[var(--ps-bg-control)] hover:bg-[var(--ps-bg-control-hover)] text-[var(--ps-text)] border border-[var(--ps-border-subtle)]'
@@ -587,7 +622,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({
           <Users className="w-3 h-3" />
           <span>{workspaceMode === 'shared' && workspaceCode ? `Shared: ${workspaceCode}` : 'Personal'}</span>
           {workspaceMode === 'shared' && peerCount > 0 && (
-            <span className="font-mono-num text-[10px] opacity-90">({peerCount + 1})</span>
+            <span className="font-mono-num text-[9.5px] opacity-90">({peerCount + 1})</span>
           )}
         </button>
 
@@ -595,15 +630,15 @@ export const MenuBar: React.FC<MenuBarProps> = ({
           type="button"
           onClick={handlers.onToggleRightPanel}
           aria-label={showRightPanel ? 'Collapse panels drawer' : 'Expand panels drawer'}
-          className="lg:hidden p-1.5 rounded text-[var(--ps-text)] hover:bg-[var(--ps-bg-control)]"
+          className="lg:hidden p-1 rounded text-[var(--ps-text)] hover:bg-[var(--ps-bg-control)]"
         >
-          <PanelRight className="w-4 h-4" />
+          <PanelRight className="w-3.5 h-3.5" />
         </button>
       </div>
 
       {/* Mobile slide-down menu drawer */}
       {mobileMenuOpen && (
-        <div className="md:hidden absolute left-0 right-0 top-8 bg-[var(--ps-bg-panel)] border-b border-[var(--ps-border-subtle)] shadow-2xl max-h-[70vh] overflow-y-auto z-50 p-2 space-y-2">
+        <div className="md:hidden absolute left-0 right-0 top-7 bg-[var(--ps-bg-panel)] border-b border-[var(--ps-border-subtle)] shadow-2xl max-h-[70vh] overflow-y-auto z-50 p-2 space-y-2">
           {menus.map((m) => (
             <div key={m.id} className="border-b border-[var(--ps-border-subtle)] pb-2 last:border-b-0">
               <div className="text-[11px] font-semibold text-[var(--ps-text-muted)] px-2 py-1">{m.label}</div>

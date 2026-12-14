@@ -85,7 +85,47 @@ export function drawSingleLayer(ctx: CanvasRenderingContext2D, layer: Layer): vo
   }
 
   if (layer.type === 'raster') {
-    ctx.drawImage(layer.canvas, 0, 0);
+    const strokeEnabled = Boolean(layer.effects?.stroke?.enabled && layer.effects.stroke.width > 0);
+    const overlayEnabled = Boolean(layer.effects?.colorOverlay?.enabled && (layer.effects.colorOverlay.opacity ?? 0) > 0);
+
+    if (strokeEnabled) {
+      const w = Math.max(1, Math.min(40, layer.effects.stroke.width));
+      const tint = getPooledCanvas('fx', layer.canvas.width, layer.canvas.height);
+      const tctx = tint.getContext('2d');
+      if (tctx) {
+        tctx.clearRect(0, 0, tint.width, tint.height);
+        tctx.drawImage(layer.canvas, 0, 0);
+        tctx.globalCompositeOperation = 'source-in';
+        tctx.fillStyle = layer.effects.stroke.color;
+        tctx.fillRect(0, 0, tint.width, tint.height);
+        tctx.globalCompositeOperation = 'source-over';
+        const steps = w <= 3 ? 8 : 16;
+        for (let i = 0; i < steps; i++) {
+          const ang = (i / steps) * Math.PI * 2;
+          ctx.drawImage(tint, Math.cos(ang) * w, Math.sin(ang) * w);
+        }
+      }
+    }
+
+    if (overlayEnabled && layer.effects.colorOverlay) {
+      const ov = getPooledCanvas('fx', layer.canvas.width, layer.canvas.height);
+      const octx = ov.getContext('2d');
+      if (octx) {
+        octx.clearRect(0, 0, ov.width, ov.height);
+        octx.drawImage(layer.canvas, 0, 0);
+        octx.globalCompositeOperation = 'source-atop';
+        octx.globalAlpha = Math.max(0, Math.min(1, layer.effects.colorOverlay.opacity / 100));
+        octx.fillStyle = layer.effects.colorOverlay.color;
+        octx.fillRect(0, 0, ov.width, ov.height);
+        octx.globalAlpha = 1;
+        octx.globalCompositeOperation = 'source-over';
+        ctx.drawImage(ov, 0, 0);
+      } else {
+        ctx.drawImage(layer.canvas, 0, 0);
+      }
+    } else {
+      ctx.drawImage(layer.canvas, 0, 0);
+    }
   } else if (layer.type === 'vector' && layer.vectorShapes) {
     for (const shape of layer.vectorShapes) {
       renderVectorShapeToContext(ctx, shape);
@@ -138,6 +178,24 @@ function getPooledCanvas(slot: 'mask' | 'clip' | 'adj', width: number, height: n
   else if (slot === 'clip') _pooledClipCanvas = created;
   else _pooledAdjCanvas = created;
   return created;
+}
+
+/**
+ * Releases all pooled compositor scratch canvases back to browser GC / GPU VRAM.
+ */
+export function purgeCompositorPools(): number {
+  let freedBytes = 0;
+  for (const c of [_pooledMaskCanvas, _pooledClipCanvas, _pooledAdjCanvas]) {
+    if (c) {
+      freedBytes += c.width * c.height * 4;
+      c.width = 0;
+      c.height = 0;
+    }
+  }
+  _pooledMaskCanvas = null;
+  _pooledClipCanvas = null;
+  _pooledAdjCanvas = null;
+  return freedBytes;
 }
 
 /**
@@ -391,7 +449,11 @@ export async function deserializeLayers(
 ): Promise<Layer[]> {
   const result: Layer[] = [];
   for (const s of serialized) {
-    const canvas = createOffscreenCanvas(s.width || docWidth, s.height || docHeight);
+    // Non-raster layers (vector, text, adjustment, group) render procedurally and never need full-res pixel buffers
+    const canvas =
+      s.type === 'raster'
+        ? createOffscreenCanvas(s.width || docWidth, s.height || docHeight)
+        : createOffscreenCanvas(1, 1);
     if (s.type === 'raster' && s.dataUrl) {
       await new Promise<void>((resolve) => {
         const img = new Image();

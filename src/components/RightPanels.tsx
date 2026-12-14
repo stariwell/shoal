@@ -15,9 +15,13 @@ import {
   Grid,
   GripVertical,
   Image as ImageIcon,
+  ImagePlus,
   Layers as LayersIcon,
   Lock,
+  Maximize2,
   Merge,
+  Minimize2,
+  Minus,
   Paintbrush,
   Pen,
   PenTool,
@@ -63,10 +67,13 @@ import {
   DOCK_SECTION_LABELS,
   clampInspectorWidth,
   clampSectionHeight,
+  isLayersFocused,
   type DockSectionId,
   type WorkspaceLayoutState,
 } from '../engine/workspaceLayout';
 import { getTranslations } from '../i18n/translations';
+import type { ColorWheelMode } from '../engine/colorWheel';
+import { ArtistColorWheel } from './ArtistColorWheel';
 import { NavigatorPanel } from './NavigatorPanel';
 
 const BLEND_MODES: Array<{ value: BlendMode; label: string }> = [
@@ -95,10 +102,14 @@ interface RightPanelsProps {
   fgColor: string;
   recentColors: string[];
   onChangeFgColor: (hex: string) => void;
+  colorWheelMode?: ColorWheelMode;
+  onChangeColorWheelMode?: (mode: ColorWheelMode) => void;
   workspaceLayout: WorkspaceLayoutState;
   onReorderDock: (fromId: DockSectionId, toId: DockSectionId) => void;
   onMoveDock: (id: DockSectionId, dir: 'up' | 'down') => void;
   onToggleDockCollapsed: (id: DockSectionId) => void;
+  onExpandDock?: (id: DockSectionId) => void;
+  onToggleFocusLayers?: () => void;
   onToggleDockHidden: (id: DockSectionId) => void;
   onResizeInspectorWidth?: (width: number) => void;
   onResizeSectionHeight?: (id: DockSectionId, height: number | undefined) => void;
@@ -120,6 +131,7 @@ interface RightPanelsProps {
   onUpdateLayer: (id: string, patch: Partial<Layer>) => void;
   onLayerContextMenu: (e: React.MouseEvent, layer: Layer) => void;
   onAddLayer: () => void;
+  onPlaceFileAsLayer?: () => void;
   onAddVectorLayer: () => void;
   onAddTextLayer: () => void;
   onAddAdjustmentLayer?: (kind: AdjustmentKind) => void;
@@ -127,6 +139,7 @@ interface RightPanelsProps {
   onDuplicateLayer: () => void;
   onDeleteLayer: (id: string) => void;
   onMoveLayerOrder: (id: string, dir: 'up' | 'down') => void;
+  onReorderLayer?: (fromId: string, toId: string) => void;
   onMergeDown: () => void;
   onRasterizeLayer: (id: string) => void;
   onExportVectorsSvg: () => void;
@@ -170,10 +183,14 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
   fgColor,
   recentColors,
   onChangeFgColor,
+  colorWheelMode = 'hsv-triangle',
+  onChangeColorWheelMode,
   workspaceLayout,
   onReorderDock,
   onMoveDock,
   onToggleDockCollapsed,
+  onExpandDock,
+  onToggleFocusLayers,
   onToggleDockHidden,
   onResizeInspectorWidth,
   onResizeSectionHeight,
@@ -195,6 +212,7 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
   onUpdateLayer,
   onLayerContextMenu,
   onAddLayer,
+  onPlaceFileAsLayer,
   onAddVectorLayer,
   onAddTextLayer,
   onAddAdjustmentLayer,
@@ -202,6 +220,7 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
   onDuplicateLayer,
   onDeleteLayer,
   onMoveLayerOrder,
+  onReorderLayer,
   onMergeDown,
   onRasterizeLayer,
   onExportVectorsSvg,
@@ -247,6 +266,10 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
   const [showAdjMenu, setShowAdjMenu] = useState(false);
   const [resizingSidebar, setResizingSidebar] = useState(false);
   const [resizingSectionId, setResizingSectionId] = useState<DockSectionId | null>(null);
+  const [dragLayerId, setDragLayerId] = useState<string | null>(null);
+  const [dragOverLayerId, setDragOverLayerId] = useState<string | null>(null);
+  const [renamingLayerId, setRenamingLayerId] = useState<string | null>(null);
+  const [renamingValue, setRenamingValue] = useState('');
 
   const brushPreviewRef = useRef<HTMLCanvasElement>(null);
   const histogramRef = useRef<HTMLCanvasElement>(null);
@@ -372,17 +395,59 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
     window.addEventListener('pointercancel', onUp);
   };
 
+  const layersFocused = isLayersFocused(workspaceLayout);
+
   const renderDockControls = (sectionId: DockSectionId) => {
     const idx = visibleSections.indexOf(sectionId);
     const collapsed = Boolean(workspaceLayout.collapsedSections[sectionId]);
     return (
       <div className="flex items-center gap-0.5 ml-auto pl-1 shrink-0">
+        {sectionId === 'layers-history' && onToggleFocusLayers && (
+          <button
+            type="button"
+            data-testid="focus-layers-btn"
+            aria-pressed={layersFocused}
+            title={layersFocused ? 'Restore all right-hand panels' : 'Maximize Layers (compact other panels)'}
+            aria-label={layersFocused ? 'Restore all panels' : 'Focus Layers panel'}
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleFocusLayers();
+            }}
+            className={`w-4 h-4 rounded flex items-center justify-center cursor-pointer transition-colors ${
+              layersFocused
+                ? 'bg-[var(--ps-accent)] text-white'
+                : 'bg-[var(--ps-bg-control)] text-[var(--ps-text-muted)] hover:bg-[var(--ps-accent)] hover:text-white'
+            }`}
+          >
+            {layersFocused ? <Minimize2 className="w-2.5 h-2.5" /> : <Maximize2 className="w-2.5 h-2.5" />}
+          </button>
+        )}
+        <button
+          type="button"
+          data-testid={`minimize-panel-${sectionId}`}
+          title={collapsed ? `Expand ${DOCK_SECTION_LABELS[sectionId]}` : `Minimize ${DOCK_SECTION_LABELS[sectionId]}`}
+          aria-label={`${collapsed ? 'Expand' : 'Minimize'} ${DOCK_SECTION_LABELS[sectionId]}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggleDockCollapsed(sectionId);
+          }}
+          className={`w-4 h-4 rounded flex items-center justify-center cursor-pointer transition-colors ${
+            collapsed
+              ? 'bg-[var(--ps-accent)]/20 text-[var(--ps-accent-bright)] hover:bg-[var(--ps-accent)] hover:text-white'
+              : 'bg-[var(--ps-bg-control)] text-[var(--ps-text)] hover:bg-[var(--ps-bg-control-hover)]'
+          }`}
+        >
+          {collapsed ? <Plus className="w-2.5 h-2.5" /> : <Minus className="w-2.5 h-2.5" />}
+        </button>
         <button
           type="button"
           title="Move panel up"
           aria-label={`Move ${DOCK_SECTION_LABELS[sectionId]} up`}
           disabled={idx <= 0}
-          onClick={() => onMoveDock(sectionId, 'up')}
+          onClick={(e) => {
+            e.stopPropagation();
+            onMoveDock(sectionId, 'up');
+          }}
           className="p-0.5 rounded text-[var(--ps-text-dim)] hover:text-[var(--ps-text)] disabled:opacity-25 cursor-pointer"
         >
           <ArrowUp className="w-2.5 h-2.5" />
@@ -392,25 +457,22 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
           title="Move panel down"
           aria-label={`Move ${DOCK_SECTION_LABELS[sectionId]} down`}
           disabled={idx === -1 || idx >= visibleSections.length - 1}
-          onClick={() => onMoveDock(sectionId, 'down')}
+          onClick={(e) => {
+            e.stopPropagation();
+            onMoveDock(sectionId, 'down');
+          }}
           className="p-0.5 rounded text-[var(--ps-text-dim)] hover:text-[var(--ps-text)] disabled:opacity-25 cursor-pointer"
         >
           <ArrowDown className="w-2.5 h-2.5" />
         </button>
         <button
           type="button"
-          title={collapsed ? 'Expand panel' : 'Collapse panel'}
-          aria-label={`${collapsed ? 'Expand' : 'Collapse'} ${DOCK_SECTION_LABELS[sectionId]}`}
-          onClick={() => onToggleDockCollapsed(sectionId)}
-          className="p-0.5 rounded text-[var(--ps-text-dim)] hover:text-[var(--ps-text)] cursor-pointer"
-        >
-          {collapsed ? <ChevronRight className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
-        </button>
-        <button
-          type="button"
           title="Hide panel"
           aria-label={`Hide ${DOCK_SECTION_LABELS[sectionId]}`}
-          onClick={() => onToggleDockHidden(sectionId)}
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggleDockHidden(sectionId);
+          }}
           className="p-0.5 rounded text-[var(--ps-text-dim)] hover:text-red-400 cursor-pointer"
         >
           <X className="w-2.5 h-2.5" />
@@ -457,20 +519,22 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
         <div
           role="tablist"
           aria-label="Color and Navigator panel tabs"
+          title="Double-click header to minimize or expand"
           draggable
+          onDoubleClick={() => onToggleDockCollapsed('navigator-color')}
           onDragStart={() => setDragSectionId('navigator-color')}
           onDragEnd={() => {
             setDragSectionId(null);
             setDragOverId(null);
           }}
-          className="h-7 bg-[var(--ps-bg-panel-header)] border-b border-[var(--ps-border)] flex items-center px-1 gap-0.5 cursor-grab active:cursor-grabbing shrink-0"
+          className="h-6 bg-[var(--ps-bg-panel-header)] border-b border-[var(--ps-border)] flex items-center px-1 gap-0.5 cursor-grab active:cursor-grabbing shrink-0"
         >
-          <GripVertical className="w-3 h-3 text-[var(--ps-text-dim)] shrink-0 mr-0.5" aria-hidden="true" />
+          <GripVertical className="w-2.5 h-2.5 text-[var(--ps-text-dim)] shrink-0 mr-0.5" aria-hidden="true" />
           {(
             [
               ['color', t.panels.color],
-              ['swatches', t.panels.swatches],
-              ['gradients', t.panels.gradients],
+              ['swatches', 'Swatch'],
+              ['gradients', 'Grad'],
               ['navigator', t.panels.navigator],
             ] as const
           ).map(([id, label]) => (
@@ -479,9 +543,12 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
               type="button"
               role="tab"
               aria-selected={activeTopTab === id}
-              onClick={() => onChangeTopTab(id)}
-              className={`px-1 h-full text-[10px] whitespace-nowrap cursor-pointer border-t-2 ${
-                activeTopTab === id
+              onClick={() => {
+                onChangeTopTab(id);
+                if (collapsed) onExpandDock?.('navigator-color');
+              }}
+              className={`px-1 h-full text-[9.5px] whitespace-nowrap cursor-pointer border-t-2 shrink-0 ${
+                activeTopTab === id && !collapsed
                   ? 'bg-[var(--ps-bg-panel)] text-[var(--ps-text)] border-t-[var(--ps-accent-bright)] font-medium'
                   : 'text-[var(--ps-text-muted)] border-t-transparent hover:text-[var(--ps-text)]'
               }`}
@@ -492,18 +559,29 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
           {renderDockControls('navigator-color')}
         </div>
 
-        {!collapsed && <div className="p-2.5 flex-1 overflow-y-auto">
+        {!collapsed && <div className="p-2 flex-1 overflow-y-auto">
           {activeTopTab === 'color' && (
             <div className="space-y-2">
-              <div className="flex items-center gap-2">
+              {/* Interactive 4-Mode Artist Color Wheel (HSV Tri / HSV Box / RYB Painter / Disc) */}
+              <ArtistColorWheel
+                color={fgColor}
+                onChange={onChangeFgColor}
+                mode={colorWheelMode}
+                onChangeMode={(m) => onChangeColorWheelMode?.(m)}
+                size={156}
+                showModePills
+                showHarmonySwatches
+              />
+
+              <div className="flex items-center gap-2 pt-1.5 border-t border-[var(--ps-border)]">
                 <input
                   type="color"
                   aria-label="Active foreground color picker"
                   value={fgColor}
                   onChange={(e) => onChangeFgColor(e.target.value)}
-                  className="w-9 h-9 rounded border border-[var(--ps-border-subtle)] bg-transparent cursor-pointer shrink-0"
+                  className="w-8 h-8 rounded border border-[var(--ps-border-subtle)] bg-transparent cursor-pointer shrink-0"
                 />
-                <div className="flex-1 space-y-1">
+                <div className="flex-1 space-y-0.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[var(--ps-text-muted)]">Hex</span>
                     <input
@@ -517,14 +595,14 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
                       className="w-20 px-1.5 py-0.5 bg-[var(--ps-bg-control)] border border-[var(--ps-border-subtle)] rounded font-mono-num text-[11px] text-right"
                     />
                   </div>
-                  <div className="flex items-center justify-between text-[10px] font-mono-num text-[var(--ps-text-muted)]">
+                  <div className="flex items-center justify-between text-[9.5px] font-mono-num text-[var(--ps-text-muted)]">
                     <span>RGB {rgb.r},{rgb.g},{rgb.b}</span>
                     <span>CMYK {cmyk.c}/{cmyk.m}/{cmyk.y}/{cmyk.k}</span>
                   </div>
                 </div>
               </div>
 
-              <div className="space-y-1.5">
+              <div className="space-y-1">
                 <label className="flex items-center gap-2">
                   <span className="w-4 text-[var(--ps-text-muted)]">H</span>
                   <input
@@ -575,14 +653,14 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
                 </label>
               </div>
 
-              {/* Artist Color Harmonies & Recent Colors */}
-              <div className="pt-1.5 border-t border-[var(--ps-border)] space-y-1.5">
+              {/* Extended Harmonies & Recent Colors */}
+              <div className="pt-1 border-t border-[var(--ps-border)] space-y-1.5">
                 <div className="flex items-center justify-between gap-1">
-                  <span className="text-[10px] font-semibold text-[var(--ps-text-muted)]">Harmony</span>
+                  <span className="text-[10px] font-semibold text-[var(--ps-text-muted)]">Swatches</span>
                   <select
                     aria-label="Color harmony scheme"
                     value={harmonyMode}
-                    onChange={(e) => setHarmonyMode(e.target.value as any)}
+                    onChange={(e) => setHarmonyMode(e.target.value as 'analogous' | 'complementary' | 'triadic' | 'valueRamp')}
                     className="bg-[var(--ps-bg-control)] border border-[var(--ps-border-subtle)] rounded px-1 py-0.5 text-[10px]"
                   >
                     <option value="analogous">Analogous</option>
@@ -696,21 +774,23 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
         style={!collapsed && customHeight ? { height: `${customHeight}px` } : undefined}
         {...dockDragHandlers('inspector-brush')}
         className={`shoal-dock-card border-b border-[var(--ps-border)] flex flex-col shrink-0 overflow-hidden ${
-          !collapsed && !customHeight ? 'max-h-[258px]' : ''
+          !collapsed && !customHeight ? 'max-h-[230px]' : ''
         }`}
       >
         <div
           role="tablist"
           aria-label="Inspector panel tabs"
+          title="Double-click header to minimize or expand"
           draggable
+          onDoubleClick={() => onToggleDockCollapsed('inspector-brush')}
           onDragStart={() => setDragSectionId('inspector-brush')}
           onDragEnd={() => {
             setDragSectionId(null);
             setDragOverId(null);
           }}
-          className="h-7 bg-[var(--ps-bg-panel-header)] border-b border-[var(--ps-border)] flex items-center px-1 gap-0.5 shrink-0 cursor-grab active:cursor-grabbing"
+          className="h-6 bg-[var(--ps-bg-panel-header)] border-b border-[var(--ps-border)] flex items-center px-1 gap-0.5 shrink-0 cursor-grab active:cursor-grabbing"
         >
-          <GripVertical className="w-3 h-3 text-[var(--ps-text-dim)] shrink-0 mr-0.5" aria-hidden="true" />
+          <GripVertical className="w-2.5 h-2.5 text-[var(--ps-text-dim)] shrink-0 mr-0.5" aria-hidden="true" />
           {(
             [
               ['properties', t.panels.properties],
@@ -723,9 +803,12 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
               type="button"
               role="tab"
               aria-selected={activeMidTab === id}
-              onClick={() => onChangeMidTab(id)}
-              className={`px-1.5 h-full text-[10px] whitespace-nowrap cursor-pointer border-t-2 ${
-                activeMidTab === id
+              onClick={() => {
+                onChangeMidTab(id);
+                if (collapsed) onExpandDock?.('inspector-brush');
+              }}
+              className={`px-1 h-full text-[9.5px] whitespace-nowrap cursor-pointer border-t-2 ${
+                activeMidTab === id && !collapsed
                   ? 'bg-[var(--ps-bg-panel)] text-[var(--ps-text)] border-t-[var(--ps-accent-bright)] font-medium'
                   : 'text-[var(--ps-text-muted)] border-t-transparent hover:text-[var(--ps-text)]'
               }`}
@@ -736,7 +819,7 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
           {renderDockControls('inspector-brush')}
         </div>
 
-        {!collapsed && <div className="p-2.5 overflow-y-auto space-y-2">
+        {!collapsed && <div className="p-2 overflow-y-auto space-y-2">
           {activeMidTab === 'properties' && activeLayer && (
             <>
               <div className="grid grid-cols-2 gap-2">
@@ -1223,7 +1306,15 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
                 </button>
               )}
               <div className="grid grid-cols-2 gap-1 max-h-[118px] overflow-y-auto pr-0.5">
-                {[...customBrushes, ...BRUSH_PRESETS].map((p) => (
+                {[
+                  ...customBrushes,
+                  ...BRUSH_PRESETS.filter(
+                    (p) => p.id.startsWith('corel-') || p.id.startsWith('rebelle-') || p.id.startsWith('krita-'),
+                  ),
+                  ...BRUSH_PRESETS.filter(
+                    (p) => !p.id.startsWith('corel-') && !p.id.startsWith('rebelle-') && !p.id.startsWith('krita-'),
+                  ),
+                ].map((p) => (
                   <button
                     key={p.id}
                     type="button"
@@ -1307,6 +1398,11 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
               <div className="space-y-1">
                 {(
                   [
+                    ['Hard→Mixer', 'autoMixOnHold', 0, 100, '%'],
+                    ['Depletion', 'depletionRate', 0, 100, '%'],
+                    ['Wetness', 'wetness', 0, 100, '%'],
+                    ['Bristle Mix', 'bristleStreaks', 0, 100, '%'],
+                    ['3D Impasto', 'impastoDepth', 0, 100, '%'],
                     ['Spacing', 'spacing', 5, 150, '%'],
                     ['Angle', 'angle', 0, 360, '°'],
                     ['Roundness', 'roundness', 10, 100, '%'],
@@ -1321,12 +1417,12 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
                       type="range"
                       min={min}
                       max={max}
-                      value={brush[key]}
+                      value={brush[key] ?? 0}
                       onChange={(e) => onChangeBrush({ [key]: Number(e.target.value) })}
                       className="flex-1 ps-slider"
                     />
                     <span className="w-9 text-right font-mono-num">
-                      {brush[key]}
+                      {brush[key] ?? 0}
                       {unit}
                     </span>
                   </label>
@@ -1375,15 +1471,17 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
         <div
           role="tablist"
           aria-label="Document structure tabs"
+          title="Double-click header to minimize or expand"
           draggable
+          onDoubleClick={() => onToggleDockCollapsed('layers-history')}
           onDragStart={() => setDragSectionId('layers-history')}
           onDragEnd={() => {
             setDragSectionId(null);
             setDragOverId(null);
           }}
-          className="h-7 bg-[var(--ps-bg-panel-header)] border-b border-[var(--ps-border)] flex items-center px-1 gap-0.5 shrink-0 cursor-grab active:cursor-grabbing"
+          className="h-6 bg-[var(--ps-bg-panel-header)] border-b border-[var(--ps-border)] flex items-center px-1 gap-0.5 shrink-0 cursor-grab active:cursor-grabbing"
         >
-          <GripVertical className="w-3 h-3 text-[var(--ps-text-dim)] shrink-0" aria-hidden="true" />
+          <GripVertical className="w-2.5 h-2.5 text-[var(--ps-text-dim)] shrink-0" aria-hidden="true" />
           {(
             [
               ['layers', t.panels.layers],
@@ -1398,9 +1496,12 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
               type="button"
               role="tab"
               aria-selected={activeBottomTab === id}
-              onClick={() => onChangeBottomTab(id)}
-              className={`px-1 h-full text-[10px] whitespace-nowrap cursor-pointer border-t-2 shrink-0 ${
-                activeBottomTab === id
+              onClick={() => {
+                onChangeBottomTab(id);
+                if (collapsed) onExpandDock?.('layers-history');
+              }}
+              className={`px-1 h-full text-[9.5px] whitespace-nowrap cursor-pointer border-t-2 shrink-0 ${
+                activeBottomTab === id && !collapsed
                   ? 'bg-[var(--ps-bg-panel)] text-[var(--ps-text)] border-t-[var(--ps-accent-bright)] font-medium'
                   : 'text-[var(--ps-text-muted)] border-t-transparent hover:text-[var(--ps-text)]'
               }`}
@@ -1498,17 +1599,46 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
               </div>
             )}
 
-            {/* Layer Stack List with Right-Click Context Menu + Layer Mask badge */}
+            {/* Layer Stack List with Drag-and-Drop Reordering, Inline Rename & Context Menu */}
             <div className="flex-1 overflow-y-auto divide-y divide-[var(--ps-border)]">
               {filteredLayers.map((layer) => {
                 const isActive = layer.id === activeLayerId;
+                const isRenaming = renamingLayerId === layer.id;
+                const isDropTarget = dragOverLayerId === layer.id && dragLayerId !== layer.id;
                 return (
                   <div
                     key={layer.id}
+                    draggable={!isRenaming && Boolean(onReorderLayer)}
+                    onDragStart={(e) => {
+                      e.stopPropagation();
+                      setDragLayerId(layer.id);
+                    }}
+                    onDragOver={(e) => {
+                      if (!dragLayerId || dragLayerId === layer.id) return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setDragOverLayerId(layer.id);
+                    }}
+                    onDragLeave={() => {
+                      if (dragOverLayerId === layer.id) setDragOverLayerId(null);
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      if (dragLayerId && dragLayerId !== layer.id) {
+                        onReorderLayer?.(dragLayerId, layer.id);
+                      }
+                      setDragLayerId(null);
+                      setDragOverLayerId(null);
+                    }}
+                    onDragEnd={() => {
+                      setDragLayerId(null);
+                      setDragOverLayerId(null);
+                    }}
                     onContextMenu={(e) => onLayerContextMenu(e, layer)}
                     className={`flex items-center gap-1.5 px-2 py-1.5 transition-colors ${
                       isActive ? 'bg-[var(--ps-accent-soft)]' : 'hover:bg-[var(--ps-bg-control)]/50'
-                    }`}
+                    } ${isDropTarget ? 'border-t-2 border-t-[var(--ps-accent-bright)]' : ''}`}
                   >
                     <button
                       type="button"
@@ -1519,11 +1649,18 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
                       {layer.visible ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5 opacity-40" />}
                     </button>
 
-                    <button
-                      type="button"
+                    <div
+                      role="button"
+                      tabIndex={0}
                       onClick={() => {
                         onSelectLayer(layer.id);
                         if (layer.type === 'adjustment') onChangeMidTab('properties');
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          onSelectLayer(layer.id);
+                        }
                       }}
                       className={`flex-1 flex items-center gap-2 min-w-0 text-left cursor-pointer ${
                         layer.parentId ? 'pl-4' : ''
@@ -1598,17 +1735,56 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
                       )}
 
                       <div className="min-w-0 flex-1">
-                        <div className="truncate text-[11px] text-[var(--ps-text)] font-medium flex items-center gap-1">
-                          <span className="truncate">{layer.name}</span>
-                          {layer.alphaLock && (
-                            <span
-                              title="Alpha Locked"
-                              className="text-[8px] px-1 rounded bg-[var(--ps-accent)]/25 text-[var(--ps-accent-bright)] font-mono-num shrink-0"
-                            >
-                              α
-                            </span>
-                          )}
-                        </div>
+                        {isRenaming ? (
+                          <input
+                            type="text"
+                            autoFocus
+                            aria-label="Rename layer"
+                            value={renamingValue}
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={(e) => setRenamingValue(e.target.value)}
+                            onBlur={() => {
+                              const trimmed = renamingValue.trim();
+                              if (trimmed && trimmed !== layer.name) {
+                                onUpdateLayer(layer.id, { name: trimmed });
+                              }
+                              setRenamingLayerId(null);
+                            }}
+                            onKeyDown={(e) => {
+                              e.stopPropagation();
+                              if (e.key === 'Enter') {
+                                const trimmed = renamingValue.trim();
+                                if (trimmed && trimmed !== layer.name) {
+                                  onUpdateLayer(layer.id, { name: trimmed });
+                                }
+                                setRenamingLayerId(null);
+                              } else if (e.key === 'Escape') {
+                                setRenamingLayerId(null);
+                              }
+                            }}
+                            className="w-full px-1 py-0.5 rounded bg-[var(--ps-bg-control)] border border-[var(--ps-accent)] text-[11px] text-[var(--ps-text)] outline-none"
+                          />
+                        ) : (
+                          <div
+                            title="Double-click to rename · Drag to reorder"
+                            onDoubleClick={(e) => {
+                              e.stopPropagation();
+                              setRenamingLayerId(layer.id);
+                              setRenamingValue(layer.name);
+                            }}
+                            className="truncate text-[11px] text-[var(--ps-text)] font-medium flex items-center gap-1"
+                          >
+                            <span className="truncate">{layer.name}</span>
+                            {layer.alphaLock && (
+                              <span
+                                title="Alpha Locked"
+                                className="text-[8px] px-1 rounded bg-[var(--ps-accent)]/25 text-[var(--ps-accent-bright)] font-mono-num shrink-0"
+                              >
+                                α
+                              </span>
+                            )}
+                          </div>
+                        )}
                         <div className="text-[10px] text-[var(--ps-text-muted)] flex items-center gap-1">
                           <span className="capitalize">
                             {layer.type === 'adjustment' && layer.adjustment
@@ -1625,7 +1801,7 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
                           )}
                         </div>
                       </div>
-                    </button>
+                    </div>
 
                     <button
                       type="button"
@@ -1641,7 +1817,7 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
             </div>
 
             {/* Bottom Layers Action Bar (with New Adjustment Layer & New Group Folder) */}
-            <div className="relative h-8 bg-[var(--ps-bg-panel-header)] border-t border-[var(--ps-border)] flex items-center justify-between px-1.5 shrink-0">
+            <div className="relative h-7 bg-[var(--ps-bg-panel-header)] border-t border-[var(--ps-border)] flex items-center justify-between px-1 shrink-0">
               {showAdjMenu && onAddAdjustmentLayer && (
                 <div
                   role="menu"
@@ -1679,6 +1855,17 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
                 >
                   <Plus className="w-3.5 h-3.5" />
                 </button>
+                {onPlaceFileAsLayer && (
+                  <button
+                    type="button"
+                    aria-label="Import Image or File as New Layer"
+                    title="Place Image / File as New Layer (Shift+Ctrl+P)"
+                    onClick={onPlaceFileAsLayer}
+                    className="p-1 rounded hover:bg-[var(--ps-bg-control)] text-[var(--ps-accent-bright)] cursor-pointer"
+                  >
+                    <ImagePlus className="w-3.5 h-3.5" />
+                  </button>
+                )}
                 {onAddAdjustmentLayer && (
                   <button
                     type="button"
@@ -2016,8 +2203,10 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
       data-testid="studio-panels-sidebar"
       style={{ width: `${sidebarWidth}px` }}
       className={`${
-        open ? `fixed inset-y-8 ${dockOnLeft ? 'left-0' : 'right-0'} flex z-40 shadow-2xl` : 'hidden'
-      } lg:relative lg:flex lg:shadow-none bg-[var(--ps-bg-panel)] ${
+        open
+          ? `fixed inset-y-7 ${dockOnLeft ? 'left-0' : 'right-0'} flex z-40 shadow-2xl lg:relative lg:inset-y-0 lg:shadow-none`
+          : 'hidden'
+      } bg-[var(--ps-bg-panel)] ${
         dockOnLeft ? 'border-r' : 'border-l'
       } border-[var(--ps-border)] flex-col shrink-0 overflow-hidden text-[11px]`}
     >

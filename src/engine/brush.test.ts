@@ -137,10 +137,10 @@ describe('Brush Engine — Pure Math & Dynamics', () => {
     assert.equal(parseBrushPack(JSON.stringify({ brushes: [{ invalid: true }] })), null);
   });
 
-  it('BRUSH_PRESETS contains 18 curated presets across 5 categories with unique IDs', () => {
-    assert.equal(BRUSH_PRESETS.length, 18);
+  it('BRUSH_PRESETS contains 26 curated presets across 5 categories with unique IDs', () => {
+    assert.equal(BRUSH_PRESETS.length, 26);
     const ids = new Set(BRUSH_PRESETS.map((p) => p.id));
-    assert.equal(ids.size, 18);
+    assert.equal(ids.size, 26);
 
     const categories = new Set(BRUSH_PRESETS.map((p) => p.category));
     assert.deepEqual(

@@ -1,5 +1,6 @@
 import type { AdjustmentKind, AdjustmentLayerData } from '../types/editor';
 import { clampByte, hexToRgb, hslToRgb, rgbToHsl } from './color';
+import { buildGradientMapLut } from './studioProFeatures';
 
 export const ADJUSTMENT_LABELS: Record<AdjustmentKind, string> = {
   'brightness-contrast': 'Brightness / Contrast',
@@ -8,6 +9,7 @@ export const ADJUSTMENT_LABELS: Record<AdjustmentKind, string> = {
   'color-balance': 'Color Balance',
   vibrance: 'Vibrance',
   'photo-filter': 'Photo Filter',
+  'gradient-map': 'Gradient Map',
   'black-and-white': 'Black & White',
   invert: 'Invert',
   posterize: 'Posterize',
@@ -21,6 +23,7 @@ export const ALL_ADJUSTMENT_KINDS: AdjustmentKind[] = [
   'color-balance',
   'vibrance',
   'photo-filter',
+  'gradient-map',
   'black-and-white',
   'invert',
   'posterize',
@@ -41,6 +44,13 @@ export function createDefaultAdjustmentData(kind: AdjustmentKind): AdjustmentLay
       return { kind, vibrance: 35, saturation: 0 };
     case 'photo-filter':
       return { kind, filterColor: '#f59e0b', filterDensity: 30 };
+    case 'gradient-map':
+      return {
+        kind,
+        gradientShadow: '#0b1e2d',
+        gradientMidtone: '#2c7a7b',
+        gradientHighlight: '#ffcf7d',
+      };
     case 'black-and-white':
       return { kind, contrast: 15 };
     case 'invert':
@@ -172,6 +182,23 @@ export function applyAdjustmentToPixels(
         data[i] = clampByte(r * (1 - density) + tr * density);
         data[i + 1] = clampByte(g * (1 - density) + tg * density);
         data[i + 2] = clampByte(b * (1 - density) + tb * density);
+      }
+      return;
+    }
+
+    case 'gradient-map': {
+      const lut = buildGradientMapLut(
+        adj.gradientShadow || '#0b1e2d',
+        adj.gradientMidtone || '#2c7a7b',
+        adj.gradientHighlight || '#ffcf7d',
+      );
+      for (let i = 0; i < len; i += 4) {
+        if (data[i + 3] === 0) continue;
+        const luma = clampByte(0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]);
+        const off = luma * 3;
+        data[i] = lut[off];
+        data[i + 1] = lut[off + 1];
+        data[i + 2] = lut[off + 2];
       }
       return;
     }

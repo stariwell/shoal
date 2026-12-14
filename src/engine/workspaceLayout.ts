@@ -7,13 +7,13 @@ export type WorkspacePresetId =
   | 'vector'
   | 'minimal';
 
-export const MIN_TOOLBAR_WIDTH = 38;
+export const MIN_TOOLBAR_WIDTH = 34;
 export const MAX_TOOLBAR_WIDTH = 136;
-export const DEFAULT_TOOLBAR_WIDTH = 66;
+export const DEFAULT_TOOLBAR_WIDTH = 56;
 
-export const MIN_INSPECTOR_WIDTH = 228;
+export const MIN_INSPECTOR_WIDTH = 220;
 export const MAX_INSPECTOR_WIDTH = 540;
-export const DEFAULT_INSPECTOR_WIDTH = 312;
+export const DEFAULT_INSPECTOR_WIDTH = 264;
 
 export const MIN_SECTION_HEIGHT = 110;
 export const MAX_SECTION_HEIGHT = 560;
@@ -61,7 +61,7 @@ export function clampSectionHeight(height: number): number {
 }
 
 export function computeToolbarColumns(width: number): 1 | 2 | 3 {
-  if (width < 54) return 1;
+  if (width < 52) return 1;
   if (width >= 96) return 3;
   return 2;
 }
@@ -77,7 +77,7 @@ export const WORKSPACE_PRESETS: WorkspacePresetMeta[] = [
   {
     id: 'shoal-modern',
     name: 'Shoal Essentials',
-    subtitle: 'Balanced cutting-edge layout with Floating Taskbar',
+    subtitle: 'Focused PC layout — Navigator & Layers open, other panels neatly minimized',
     layout: {
       presetId: 'shoal-modern',
       toolbarSide: 'left',
@@ -86,7 +86,7 @@ export const WORKSPACE_PRESETS: WorkspacePresetMeta[] = [
       inspectorWidth: DEFAULT_INSPECTOR_WIDTH,
       sectionHeights: {},
       dockOrder: ['navigator-color', 'inspector-brush', 'layers-history'],
-      collapsedSections: {},
+      collapsedSections: { 'inspector-brush': true },
       hiddenSections: [],
       showFloatingBar: true,
       showOptionsBar: true,
@@ -175,7 +175,7 @@ export const DEFAULT_WORKSPACE_LAYOUT: WorkspaceLayoutState = {
   ...WORKSPACE_PRESETS[0].layout,
   sectionHeights: {},
   dockOrder: [...WORKSPACE_PRESETS[0].layout.dockOrder],
-  collapsedSections: {},
+  collapsedSections: { ...WORKSPACE_PRESETS[0].layout.collapsedSections },
   hiddenSections: [],
 };
 
@@ -248,6 +248,67 @@ export function toggleSectionHidden(
       ? state.hiddenSections.filter((x) => x !== id)
       : [...state.hiddenSections, id],
   };
+}
+
+export function expandSection(
+  state: WorkspaceLayoutState,
+  id: DockSectionId,
+): WorkspaceLayoutState {
+  if (!state.collapsedSections[id] && !state.hiddenSections.includes(id)) return state;
+  return {
+    ...state,
+    collapsedSections: {
+      ...state.collapsedSections,
+      [id]: false,
+    },
+    hiddenSections: state.hiddenSections.filter((x) => x !== id),
+  };
+}
+
+/**
+ * Compacts all non-Layers dock panels into slim 28px header strips and clears any
+ * fixed height cap on Layers so Layers immediately dominates ~90% of the right-hand sidebar.
+ */
+export function focusLayersSection(state: WorkspaceLayoutState): WorkspaceLayoutState {
+  const nextHeights = { ...state.sectionHeights };
+  delete nextHeights['layers-history'];
+  return {
+    ...state,
+    sectionHeights: nextHeights,
+    collapsedSections: {
+      ...state.collapsedSections,
+      'navigator-color': true,
+      'inspector-brush': true,
+      'layers-history': false,
+    },
+    hiddenSections: state.hiddenSections.filter((x) => x !== 'layers-history'),
+  };
+}
+
+/**
+ * Restores all dock sections to their expanded state.
+ */
+export function restoreAllDockSections(state: WorkspaceLayoutState): WorkspaceLayoutState {
+  return {
+    ...state,
+    collapsedSections: {
+      'navigator-color': false,
+      'inspector-brush': false,
+      'layers-history': false,
+    },
+    hiddenSections: [],
+  };
+}
+
+/**
+ * Returns true when Layers is expanded while every other visible dock panel is minimized.
+ */
+export function isLayersFocused(state: WorkspaceLayoutState): boolean {
+  if (state.collapsedSections['layers-history']) return false;
+  const others = state.dockOrder.filter(
+    (id) => id !== 'layers-history' && !state.hiddenSections.includes(id),
+  );
+  return others.length > 0 && others.every((id) => Boolean(state.collapsedSections[id]));
 }
 
 export function swapWorkspaceSides(state: WorkspaceLayoutState): WorkspaceLayoutState {

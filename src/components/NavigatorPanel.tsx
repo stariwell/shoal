@@ -36,9 +36,9 @@ export const NavigatorPanel: React.FC<NavigatorPanelProps> = ({
     setZoomDraft(String(Math.round(zoom * 100)));
   }, [zoom]);
 
-  // Compute letterboxed preview geometry inside a 264x136 box
-  const boxW = 264;
-  const boxH = 132;
+  // Compute letterboxed preview geometry inside a compact 240x108 box
+  const boxW = 240;
+  const boxH = 108;
   const scale = Math.min((boxW - 12) / Math.max(1, docWidth), (boxH - 12) / Math.max(1, docHeight));
   const drawW = Math.max(1, docWidth * scale);
   const drawH = Math.max(1, docHeight * scale);
@@ -110,7 +110,7 @@ export const NavigatorPanel: React.FC<NavigatorPanelProps> = ({
   };
 
   return (
-    <div className="space-y-2" data-testid="navigator-panel">
+    <div className="space-y-1.5" data-testid="navigator-panel">
       <div className="relative rounded border border-[var(--ps-border-subtle)] overflow-hidden bg-[#181818]">
         <canvas
           ref={previewRef}
@@ -129,7 +129,7 @@ export const NavigatorPanel: React.FC<NavigatorPanelProps> = ({
           onPointerUp={() => {
             draggingRef.current = false;
           }}
-          className="w-full h-[132px] block cursor-grab active:cursor-grabbing touch-none"
+          className="w-full h-[108px] block cursor-grab active:cursor-grabbing touch-none"
         />
       </div>
 

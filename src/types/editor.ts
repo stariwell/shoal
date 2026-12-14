@@ -1,3 +1,18 @@
+export type CursorStyle =
+  | 'brush-outline'
+  | 'brush-outline-dot'
+  | 'brush-outline-cross'
+  | 'precise-crosshair'
+  | 'minimal-dot';
+
+export type DocumentUnit = 'px' | 'in' | 'cm' | 'mm' | 'pt' | 'pc';
+export type ResolutionUnit = 'ppi' | 'ppcm';
+export type ColorMode = 'RGB' | 'CMYK' | 'Grayscale';
+export type BitDepth = 8 | 16;
+export type ColorProfile = 'sRGB IEC61966-2.1' | 'Display P3' | 'Adobe RGB (1998)';
+export type DocumentBackgroundType = 'white' | 'black' | 'transparent' | 'dark' | 'custom';
+export type SpongeMode = 'saturate' | 'desaturate';
+
 export type ToolId =
   | 'move'
   | 'marquee-rect'
@@ -15,9 +30,11 @@ export type ToolId =
   | 'bucket'
   | 'gradient'
   | 'blur-tool'
+  | 'sharpen-tool'
   | 'smudge'
   | 'dodge'
   | 'burn'
+  | 'sponge'
   | 'pen'
   | 'path-select'
   | 'text'
@@ -27,9 +44,10 @@ export type ToolId =
   | 'shape-polygon'
   | 'shape-splat'
   | 'hand'
+  | 'rotate-view'
   | 'zoom';
 
-export type SymmetryMode = 'none' | 'vertical' | 'horizontal' | 'quad' | 'radial6';
+export type SymmetryMode = 'none' | 'vertical' | 'horizontal' | 'quad' | 'radial6' | 'radial8' | 'snowflake';
 
 export interface FreeTransformState {
   layerId: string;
@@ -140,6 +158,12 @@ export interface BrushSettings {
   dualBrushScale?: number; // 30-200 (%)
   dualBrushScatter?: number; // 0-100 (%)
   pressureGamma?: number; // 0.35-2.8 custom pressure response curve gamma
+  // Rebelle Studio & Krita Cutting-Edge Brush Physics
+  pigmentMix?: boolean; // Rebelle Kubelka-Munk subtractive pigment mixing (Blue + Yellow = Green!)
+  impastoDepth?: number; // 0-100 (%) Rebelle 3D oil paint ridge highlight & shadow relief
+  granulation?: number; // 0-100 (%) Rebelle watercolor pigment pooling in paper valleys
+  velocitySize?: number; // -100..100 (%) Krita stroke speed-to-size tapering / flaring
+  eraserMode?: boolean; // Krita instant preserve-tip eraser mode (erase with ANY brush!)
 }
 
 export interface VectorAnchor {
@@ -272,6 +296,7 @@ export interface SelectionRegion {
   width: number;
   height: number;
   points?: Array<{ x: number; y: number }>;
+  inverted?: boolean;
 }
 
 export interface HistorySnapshot {
@@ -393,9 +418,16 @@ export interface CloudProjectSummary {
 export type FilterDialogType =
   | 'gaussian-blur'
   | 'motion-blur'
+  | 'radial-blur'
+  | 'surface-blur'
   | 'sharpen'
+  | 'high-pass'
   | 'noise'
   | 'pixelate'
+  | 'halftone'
+  | 'chromatic-aberration'
+  | 'oil-paint'
+  | 'offset'
   | 'emboss'
   | 'vignette'
   | 'brightness-contrast'
@@ -425,6 +457,11 @@ export function createDefaultLayerEffects(): LayerEffects {
       enabled: false,
       color: '#ffffff',
       width: 2,
+    },
+    colorOverlay: {
+      enabled: false,
+      color: '#38bdf8',
+      opacity: 60,
     },
   };
 }

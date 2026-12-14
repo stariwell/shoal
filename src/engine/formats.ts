@@ -122,7 +122,7 @@ export const EXPORT_FORMAT_META: ExportFormatMeta[] = [
 ];
 
 export const ACCEPTED_IMPORT_EXTENSIONS =
-  '.psd,.shoal,.png,.jpg,.jpeg,.webp,.avif,.gif,.svg,.bmp,.tga,.tif,.tiff,.ico,image/*';
+  '.psd,.shoal,.png,.jpg,.jpeg,.webp,.avif,.gif,.svg,.bmp,.tga,.tif,.tiff,.ico,.abr,.shoalbrush,image/*';
 
 export interface DecodedBitmap {
   width: number;

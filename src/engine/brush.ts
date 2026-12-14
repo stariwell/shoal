@@ -1,5 +1,20 @@
 import type { BrushSettings, BrushTextureId, BrushTipShape } from '../types/editor';
 import { clampByte, hexToRgb, hslToRgb, rgbToHex, rgbToHsl } from './color';
+import {
+  computeGranulationFactor,
+  computeVelocitySizeMultiplier,
+  mixPigmentsKubelkaMunk,
+} from './pigmentMix';
+
+import {
+  computeBristleOffsets,
+  computeImpastoLightFrame,
+  computeProgressiveMixState,
+  computeWatercolorDiffusionSpec,
+  createInitialBristleSlots,
+  stepMultiBristleSlots,
+  type RgbColor,
+} from './brushPhysics';
 
 export type BrushCategory = 'Inking' | 'Sketch' | 'Oil & Wet' | 'Watercolor' | 'FX & Texture' | 'Custom';
 
@@ -17,6 +32,22 @@ export interface WetMixReservoir {
   g: number;
   b: number;
   initialized: boolean;
+  bristleSlots?: RgbColor[];
+  strokeDistancePx?: number;
+  strokeStartMs?: number;
+  lastX?: number;
+  lastY?: number;
+}
+
+export function createWetMixReservoir(startMs?: number): WetMixReservoir {
+  return {
+    r: 0,
+    g: 0,
+    b: 0,
+    initialized: false,
+    strokeDistancePx: 0,
+    strokeStartMs: startMs ?? (typeof performance !== 'undefined' ? performance.now() : Date.now()),
+  };
 }
 
 export const BRUSH_TEXTURE_LABELS: Record<BrushTextureId, string> = {
@@ -82,6 +113,16 @@ export function createDefaultBrushSettings(overrides: Partial<BrushSettings> = {
     dualBrushScale: 85,
     dualBrushScatter: 25,
     pressureGamma: 1.0,
+    pigmentMix: false,
+    impastoDepth: 0,
+    granulation: 0,
+    waterDiffusion: 0,
+    bristleStreaks: 0,
+    depletionRate: 0,
+    autoMixOnHold: 0,
+    smudgeStrength: 0,
+    velocitySize: 0,
+    eraserMode: false,
     ...overrides,
   };
 }
@@ -280,7 +321,131 @@ export const BRUSH_PRESETS: BrushPreset[] = [
     },
   },
 
-  // Oil & Wet
+  // Corel Painter & Rebelle 5 Flagship Oil & Wet Brushes
+  {
+    id: 'corel-hard-to-mixer',
+    name: 'Corel Hard-to-Mixer',
+    category: 'Oil & Wet',
+    description: 'Starts crisp & opaque like a hard brush, then smoothly transforms into a silky smoothing mixer as you hold & scrub',
+    settings: {
+      presetId: 'corel-hard-to-mixer',
+      size: 46,
+      hardness: 92,
+      opacity: 96,
+      flow: 92,
+      spacing: 7,
+      smoothing: 20,
+      tipShape: 'round',
+      bristleCount: 14,
+      roundness: 92,
+      angle: 0,
+      angleFollowsStroke: true,
+      textureId: 'none',
+      textureScale: 100,
+      textureDepth: 0,
+      wetness: 32,
+      paintLoad: 96,
+      depletionRate: 70,
+      autoMixOnHold: 94,
+      smudgeStrength: 18,
+      bristleStreaks: 26,
+      pigmentMix: true,
+      impastoDepth: 0,
+    },
+  },
+  {
+    id: 'rebelle-impasto-oil',
+    name: 'Rebelle 5 Impasto Oil',
+    category: 'Oil & Wet',
+    description: 'Kubelka-Munk real pigment mixing (Blue+Yellow=Green), multi-bristle streaks & directional 3D impasto ridges',
+    settings: {
+      presetId: 'rebelle-impasto-oil',
+      size: 54,
+      hardness: 84,
+      opacity: 98,
+      flow: 92,
+      spacing: 7,
+      smoothing: 20,
+      tipShape: 'oil',
+      bristleCount: 20,
+      roundness: 46,
+      angle: 84,
+      angleFollowsStroke: true,
+      textureId: 'canvas',
+      textureScale: 105,
+      textureDepth: 32,
+      wetness: 78,
+      paintLoad: 64,
+      depletionRate: 34,
+      smudgeStrength: 34,
+      bristleStreaks: 88,
+      pigmentMix: true,
+      impastoDepth: 84,
+      granulation: 0,
+      velocitySize: 0,
+    },
+  },
+  {
+    id: 'corel-sargent-bristle',
+    name: 'Corel Sargent Bristle',
+    category: 'Oil & Wet',
+    description: 'Independent multi-filament oil bristles carrying distinct color ribbons with organic taper & optical blending',
+    settings: {
+      presetId: 'corel-sargent-bristle',
+      size: 56,
+      hardness: 78,
+      opacity: 96,
+      flow: 88,
+      spacing: 7,
+      smoothing: 22,
+      tipShape: 'bristle',
+      bristleCount: 18,
+      roundness: 44,
+      angle: 86,
+      angleFollowsStroke: true,
+      textureId: 'linen',
+      textureScale: 105,
+      textureDepth: 30,
+      wetness: 74,
+      paintLoad: 62,
+      depletionRate: 44,
+      smudgeStrength: 28,
+      bristleStreaks: 95,
+      pigmentMix: true,
+      impastoDepth: 56,
+      taperEnd: 28,
+    },
+  },
+  {
+    id: 'corel-palette-knife',
+    name: 'Corel Thick Palette Knife',
+    category: 'Oil & Wet',
+    description: 'Sharp directional steel knife that smears wet canvas paint with sculpted impasto ridges',
+    settings: {
+      presetId: 'corel-palette-knife',
+      size: 64,
+      hardness: 96,
+      opacity: 98,
+      flow: 94,
+      spacing: 6,
+      smoothing: 16,
+      tipShape: 'calligraphy',
+      bristleCount: 12,
+      roundness: 24,
+      angle: 82,
+      angleFollowsStroke: true,
+      textureId: 'canvas',
+      textureScale: 120,
+      textureDepth: 26,
+      wetness: 84,
+      paintLoad: 48,
+      depletionRate: 52,
+      smudgeStrength: 70,
+      bristleStreaks: 84,
+      pigmentMix: true,
+      impastoDepth: 86,
+    },
+  },
   {
     id: 'impasto-oil',
     name: 'Impasto Bristle Oil',
@@ -292,31 +457,36 @@ export const BRUSH_PRESETS: BrushPreset[] = [
       hardness: 82,
       opacity: 96,
       flow: 88,
-      spacing: 9,
+      spacing: 8,
       smoothing: 22,
       tipShape: 'oil',
       bristleCount: 18,
-      roundness: 46,
-      angle: 0,
+      roundness: 48,
+      angle: 84,
       angleFollowsStroke: true,
       textureId: 'canvas',
       textureScale: 110,
-      textureDepth: 42,
-      wetness: 58,
-      paintLoad: 72,
-      hueJitter: 4,
-      brightnessJitter: 6,
+      textureDepth: 38,
+      wetness: 64,
+      paintLoad: 68,
+      depletionRate: 30,
+      bristleStreaks: 74,
+      smudgeStrength: 24,
+      impastoDepth: 62,
+      pigmentMix: true,
+      hueJitter: 3,
+      brightnessJitter: 5,
     },
   },
   {
     id: 'wet-mixer',
     name: 'Wet Mixer Flat',
     category: 'Oil & Wet',
-    description: 'Photoshop-style wet blending brush with high pigment carry & low load',
+    description: 'Silky wet blending brush with high pigment carry, spatial smear & low paint load',
     settings: {
       presetId: 'wet-mixer',
       size: 56,
-      hardness: 50,
+      hardness: 42,
       opacity: 90,
       flow: 75,
       spacing: 8,
@@ -327,9 +497,13 @@ export const BRUSH_PRESETS: BrushPreset[] = [
       angleFollowsStroke: true,
       textureId: 'canvas',
       textureScale: 100,
-      textureDepth: 22,
-      wetness: 84,
-      paintLoad: 32,
+      textureDepth: 18,
+      wetness: 88,
+      paintLoad: 24,
+      depletionRate: 52,
+      smudgeStrength: 58,
+      bristleStreaks: 56,
+      pigmentMix: true,
     },
   },
   {
@@ -343,17 +517,22 @@ export const BRUSH_PRESETS: BrushPreset[] = [
       hardness: 96,
       opacity: 98,
       flow: 95,
-      spacing: 7,
+      spacing: 6,
       smoothing: 18,
       tipShape: 'calligraphy',
-      roundness: 18,
-      angle: 0,
+      roundness: 22,
+      angle: 82,
       angleFollowsStroke: true,
       textureId: 'canvas',
       textureScale: 120,
-      textureDepth: 35,
-      wetness: 65,
-      paintLoad: 60,
+      textureDepth: 30,
+      wetness: 72,
+      paintLoad: 54,
+      depletionRate: 44,
+      smudgeStrength: 62,
+      bristleStreaks: 64,
+      impastoDepth: 68,
+      pigmentMix: true,
     },
   },
   {
@@ -376,8 +555,9 @@ export const BRUSH_PRESETS: BrushPreset[] = [
       angleFollowsStroke: true,
       taperStart: 25,
       taperEnd: 40,
-      wetness: 20,
-      paintLoad: 90,
+      wetness: 24,
+      paintLoad: 88,
+      bristleStreaks: 68,
     },
   },
 
@@ -407,26 +587,29 @@ export const BRUSH_PRESETS: BrushPreset[] = [
     id: 'watercolor-wash',
     name: 'Wet Edge Watercolor',
     category: 'Watercolor',
-    description: 'Translucent bloom brush with darkened pigment edges over cold-press paper',
+    description: 'Translucent bloom brush with darkened capillary edges & water diffusion over cold-press paper',
     settings: {
       presetId: 'watercolor-wash',
       size: 64,
-      hardness: 45,
-      opacity: 42,
-      flow: 48,
-      spacing: 14,
+      hardness: 24,
+      opacity: 58,
+      flow: 24,
+      spacing: 5,
       smoothing: 25,
-      tipShape: 'watercolor',
-      roundness: 88,
-      angleJitter: 45,
-      sizeJitter: 14,
+      tipShape: 'soft',
+      roundness: 90,
+      angleJitter: 35,
+      sizeJitter: 12,
       textureId: 'watercolor-paper',
       textureScale: 130,
-      textureDepth: 65,
-      wetness: 46,
-      paintLoad: 68,
+      textureDepth: 55,
+      wetness: 58,
+      paintLoad: 64,
       wetEdges: true,
-      hueJitter: 4,
+      waterDiffusion: 66,
+      granulation: 48,
+      pigmentMix: true,
+      hueJitter: 3,
     },
   },
   {
@@ -524,9 +707,135 @@ export const BRUSH_PRESETS: BrushPreset[] = [
       textureId: 'none',
     },
   },
+  // Rebelle 5, Corel Painter & Krita Master Brushes
+  {
+    id: 'rebelle-granulating-wc',
+    name: 'Rebelle 5 Wet Watercolor',
+    category: 'Watercolor',
+    description: 'Rebelle 5 wet-on-wet optical wash with water diffusion bloom, capillary edges & real cold-press granulation',
+    settings: {
+      presetId: 'rebelle-granulating-wc',
+      size: 72,
+      hardness: 20,
+      opacity: 62,
+      flow: 22,
+      spacing: 5,
+      smoothing: 24,
+      tipShape: 'soft',
+      roundness: 92,
+      angleJitter: 20,
+      sizeJitter: 8,
+      textureId: 'watercolor-paper',
+      textureScale: 115,
+      textureDepth: 58,
+      wetness: 74,
+      paintLoad: 58,
+      wetEdges: true,
+      pigmentMix: true,
+      granulation: 78,
+      waterDiffusion: 80,
+      impastoDepth: 0,
+    },
+  },
+  {
+    id: 'corel-soft-pastel',
+    name: 'Corel Dry Pastel',
+    category: 'Sketch',
+    description: 'Rich chalky pastel stick that catches rough paper tooth and softly smudges when held & rubbed',
+    settings: {
+      presetId: 'corel-soft-pastel',
+      size: 44,
+      hardness: 44,
+      opacity: 84,
+      flow: 68,
+      spacing: 12,
+      smoothing: 18,
+      tipShape: 'chalk',
+      roundness: 68,
+      angle: 15,
+      angleFollowsStroke: true,
+      textureId: 'rough-grain',
+      textureScale: 95,
+      textureDepth: 76,
+      wetness: 28,
+      paintLoad: 76,
+      depletionRate: 32,
+      autoMixOnHold: 44,
+      smudgeStrength: 22,
+      pigmentMix: true,
+    },
+  },
+  {
+    id: 'krita-color-smudge',
+    name: 'Krita Painterly Color Smudge',
+    category: 'Oil & Wet',
+    description: 'Krita-inspired wet pigment blender with Dual Brush bristle texture, spatial smear & low load carry',
+    settings: {
+      presetId: 'krita-color-smudge',
+      size: 58,
+      hardness: 52,
+      opacity: 92,
+      flow: 80,
+      spacing: 7,
+      smoothing: 22,
+      tipShape: 'bristle',
+      bristleCount: 16,
+      roundness: 58,
+      angleFollowsStroke: true,
+      textureId: 'linen',
+      textureScale: 100,
+      textureDepth: 26,
+      wetness: 88,
+      paintLoad: 34,
+      depletionRate: 46,
+      smudgeStrength: 64,
+      bristleStreaks: 76,
+      pigmentMix: true,
+      impastoDepth: 32,
+      dualBrushEnabled: true,
+      dualBrushTip: 'charcoal',
+      dualBrushScale: 92,
+      dualBrushScatter: 18,
+    },
+  },
+  {
+    id: 'krita-speed-inker',
+    name: 'Krita Velocity Comic Inker',
+    category: 'Inking',
+    description: 'Dynamic speed-sensitive ink brush that tapers razor-sharp on fast flicks',
+    settings: {
+      presetId: 'krita-speed-inker',
+      size: 16,
+      hardness: 98,
+      opacity: 100,
+      flow: 100,
+      spacing: 5,
+      smoothing: 40,
+      pullString: true,
+      tipShape: 'round',
+      roundness: 100,
+      angle: 0,
+      taperStart: 25,
+      taperEnd: 40,
+      velocitySize: -65,
+      textureId: 'none',
+      wetness: 0,
+    },
+  },
 ];
 
-export type BrushMode = 'brush' | 'pencil' | 'eraser' | 'dodge' | 'burn' | 'blur' | 'smudge' | 'healing';
+export type BrushMode =
+  | 'brush'
+  | 'pencil'
+  | 'eraser'
+  | 'dodge'
+  | 'burn'
+  | 'blur'
+  | 'sharpen'
+  | 'sponge-saturate'
+  | 'sponge-desaturate'
+  | 'smudge'
+  | 'healing';
 
 export interface StampOptions {
   x: number;
@@ -536,6 +845,7 @@ export interface StampOptions {
   brush: BrushSettings;
   mode: BrushMode;
   pressure?: number;
+  velocityPxPerMs?: number;
   fromX?: number;
   fromY?: number;
   strokeAngleDeg?: number;
@@ -543,6 +853,7 @@ export interface StampOptions {
   alphaLock?: boolean;
   reservoir?: WetMixReservoir;
   sampleCanvas?: HTMLCanvasElement | null;
+  nowMs?: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -648,6 +959,8 @@ export function computeDabColor(
 /**
  * Physical Wet Paint Reservoir mixer: blends existing canvas pigment into the brush reservoir,
  * then replenishes with foreground pigment based on `wetness` and `paintLoad`.
+ * When `useKubelkaMunk` is true, performs Rebelle-style optical subtractive pigment mixing
+ * (e.g. Blue + Yellow -> Vivid Green instead of muddy RGB gray).
  */
 export function mixWetPigment(
   reservoir: { r: number; g: number; b: number },
@@ -655,10 +968,17 @@ export function mixWetPigment(
   fgRgb: { r: number; g: number; b: number },
   wetness: number,
   paintLoad: number,
+  useKubelkaMunk = false,
 ): { r: number; g: number; b: number } {
   const w = Math.max(0, Math.min(1, wetness / 100));
   const load = Math.max(0, Math.min(1, paintLoad / 100));
   const canvasStrength = (canvasSample.a / 255) * w * 0.58;
+  const replenish = load * (1 - w * 0.72) * 0.55;
+
+  if (useKubelkaMunk) {
+    const picked = mixPigmentsKubelkaMunk(reservoir, canvasSample, canvasStrength);
+    return mixPigmentsKubelkaMunk(picked, fgRgb, replenish);
+  }
 
   // Step 1: Pick up underlying wet canvas pigment into reservoir
   let r = reservoir.r * (1 - canvasStrength) + canvasSample.r * canvasStrength;
@@ -666,7 +986,6 @@ export function mixWetPigment(
   let b = reservoir.b * (1 - canvasStrength) + canvasSample.b * canvasStrength;
 
   // Step 2: Replenish from brush paint load
-  const replenish = load * (1 - w * 0.72) * 0.55;
   r = r * (1 - replenish) + fgRgb.r * replenish;
   g = g * (1 - replenish) + fgRgb.g * replenish;
   b = b * (1 - replenish) + fgRgb.b * replenish;
@@ -722,6 +1041,7 @@ export function parseBrushPack(text: string): BrushPreset[] | null {
 const MAX_STAMP_CACHE = 128;
 const stampCache = new Map<string, HTMLCanvasElement>();
 const grainCache = new Map<BrushTextureId, HTMLCanvasElement>();
+const grainHeightCache = new Map<BrushTextureId, { data: Uint8ClampedArray; w: number; h: number }>();
 const customTipImageCache = new Map<string, HTMLImageElement>();
 
 function seededRand(seed: number): () => number {
@@ -734,6 +1054,33 @@ function seededRand(seed: number): () => number {
 
 export function clearBrushCaches(): void {
   stampCache.clear();
+}
+
+/**
+ * Aggressively purges LRU tip stamps, grain tiles, and scratch canvases to reclaim browser RAM & VRAM.
+ */
+export function purgeBrushCaches(): number {
+  let freedBytes = 0;
+  for (const c of stampCache.values()) {
+    freedBytes += c.width * c.height * 4;
+    c.width = 0;
+    c.height = 0;
+  }
+  stampCache.clear();
+  for (const c of grainCache.values()) {
+    freedBytes += c.width * c.height * 4;
+    c.width = 0;
+    c.height = 0;
+  }
+  grainCache.clear();
+  grainHeightCache.clear();
+  if (_dabScratchCanvas) {
+    freedBytes += _dabScratchCanvas.width * _dabScratchCanvas.height * 4;
+    _dabScratchCanvas.width = 0;
+    _dabScratchCanvas.height = 0;
+    _dabScratchCanvas = null;
+  }
+  return freedBytes;
 }
 
 export function getBrushCacheStats(): { stampEntries: number; grainEntries: number } {
@@ -1008,7 +1355,8 @@ function getDabScratchCanvas(w: number, h: number): HTMLCanvasElement {
 }
 
 /**
- * Applies a localized circular box-blur dab directly onto the target raster canvas.
+ * Applies a localized circular box-blur dab using premultiplied alpha weighting so
+ * softening strokes on transparent layers never introduces dark black halo fringes.
  */
 function applyLocalBlurDab(
   ctx: CanvasRenderingContext2D,
@@ -1036,24 +1384,142 @@ function applyLocalBlurDab(
       const dist = Math.hypot(x0 + px - cx, y0 + py - cy);
       if (dist > r) continue;
       const falloff = (1 - dist / r) * Math.min(1, strength);
-      let sr = 0, sg = 0, sb = 0, sa = 0, cnt = 0;
+      let pr = 0, pg = 0, pb = 0, sa = 0, cnt = 0;
       for (let ky = -k; ky <= k; ky++) {
         const ny = Math.max(0, Math.min(h - 1, py + ky));
         for (let kx = -k; kx <= k; kx++) {
           const nx = Math.max(0, Math.min(w - 1, px + kx));
           const ni = (ny * w + nx) * 4;
-          sr += src[ni];
-          sg += src[ni + 1];
-          sb += src[ni + 2];
-          sa += src[ni + 3];
+          const na = src[ni + 3];
+          if (na > 0) {
+            pr += src[ni] * na;
+            pg += src[ni + 1] * na;
+            pb += src[ni + 2] * na;
+            sa += na;
+          }
           cnt++;
         }
       }
       const i = (py * w + px) * 4;
-      dst[i] = Math.round(src[i] + (sr / cnt - src[i]) * falloff);
-      dst[i + 1] = Math.round(src[i + 1] + (sg / cnt - src[i + 1]) * falloff);
-      dst[i + 2] = Math.round(src[i + 2] + (sb / cnt - src[i + 2]) * falloff);
-      dst[i + 3] = Math.round(src[i + 3] + (sa / cnt - src[i + 3]) * falloff);
+      const avgA = sa / cnt;
+      if (sa > 0) {
+        const avgR = pr / sa;
+        const avgG = pg / sa;
+        const avgB = pb / sa;
+        const curA = src[i + 3];
+        if (curA === 0) {
+          dst[i] = Math.round(avgR);
+          dst[i + 1] = Math.round(avgG);
+          dst[i + 2] = Math.round(avgB);
+        } else {
+          dst[i] = Math.round(src[i] + (avgR - src[i]) * falloff);
+          dst[i + 1] = Math.round(src[i + 1] + (avgG - src[i + 1]) * falloff);
+          dst[i + 2] = Math.round(src[i + 2] + (avgB - src[i + 2]) * falloff);
+        }
+        dst[i + 3] = Math.round(curA + (avgA - curA) * falloff);
+      }
+    }
+  }
+  ctx.putImageData(img, x0, y0);
+}
+
+/**
+ * Applies a localized circular unsharp-mask sharpen dab onto the raster canvas (Photoshop Sharpen Tool),
+ * using alpha-weighted neighbor averages to prevent dark halos along transparent stroke edges.
+ */
+function applyLocalSharpenDab(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  radius: number,
+  strength: number,
+): void {
+  const r = Math.max(3, Math.round(radius));
+  const x0 = Math.max(0, Math.floor(cx - r));
+  const y0 = Math.max(0, Math.floor(cy - r));
+  const x1 = Math.min(ctx.canvas.width, Math.ceil(cx + r));
+  const y1 = Math.min(ctx.canvas.height, Math.ceil(cy + r));
+  const w = x1 - x0;
+  const h = y1 - y0;
+  if (w < 3 || h < 3) return;
+
+  const img = ctx.getImageData(x0, y0, w, h);
+  const src = new Uint8ClampedArray(img.data);
+  const dst = img.data;
+  const gain = Math.max(0.15, Math.min(1.6, strength * 1.1));
+
+  for (let py = 1; py < h - 1; py++) {
+    for (let px = 1; px < w - 1; px++) {
+      const dist = Math.hypot(x0 + px - cx, y0 + py - cy);
+      if (dist > r) continue;
+      const falloff = (1 - dist / r) * gain;
+      const i = (py * w + px) * 4;
+      if (src[i + 3] === 0) continue;
+      const neighbors = [
+        ((py - 1) * w + px) * 4,
+        ((py + 1) * w + px) * 4,
+        (py * w + (px - 1)) * 4,
+        (py * w + (px + 1)) * 4,
+      ];
+      let wSum = 0;
+      let ar = 0, ag = 0, ab = 0;
+      for (const ni of neighbors) {
+        const na = src[ni + 3];
+        if (na > 0) {
+          ar += src[ni] * na;
+          ag += src[ni + 1] * na;
+          ab += src[ni + 2] * na;
+          wSum += na;
+        }
+      }
+      if (wSum <= 0) continue;
+      dst[i] = clampByte(src[i] + (src[i] - ar / wSum) * falloff);
+      dst[i + 1] = clampByte(src[i + 1] + (src[i + 1] - ag / wSum) * falloff);
+      dst[i + 2] = clampByte(src[i + 2] + (src[i + 2] - ab / wSum) * falloff);
+    }
+  }
+  ctx.putImageData(img, x0, y0);
+}
+
+/**
+ * Applies a localized Photoshop Sponge Tool dab (Saturate or Desaturate within a soft circular falloff).
+ */
+function applyLocalSpongeDab(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  radius: number,
+  strength: number,
+  saturate: boolean,
+): void {
+  const r = Math.max(3, Math.round(radius));
+  const x0 = Math.max(0, Math.floor(cx - r));
+  const y0 = Math.max(0, Math.floor(cy - r));
+  const x1 = Math.min(ctx.canvas.width, Math.ceil(cx + r));
+  const y1 = Math.min(ctx.canvas.height, Math.ceil(cy + r));
+  const w = x1 - x0;
+  const h = y1 - y0;
+  if (w < 2 || h < 2) return;
+
+  const img = ctx.getImageData(x0, y0, w, h);
+  const dst = img.data;
+  const amount = Math.max(0.08, Math.min(0.8, strength * 0.45));
+
+  for (let py = 0; py < h; py++) {
+    for (let px = 0; px < w; px++) {
+      const dist = Math.hypot(x0 + px - cx, y0 + py - cy);
+      if (dist > r) continue;
+      const i = (py * w + px) * 4;
+      if (dst[i + 3] === 0) continue;
+      const falloff = (1 - dist / r) * amount;
+      const rv = dst[i];
+      const gv = dst[i + 1];
+      const bv = dst[i + 2];
+      const lum = 0.299 * rv + 0.587 * gv + 0.114 * bv;
+      const mult = saturate ? 1 + falloff * 0.9 : Math.max(0, 1 - falloff);
+      dst[i] = clampByte(lum + (rv - lum) * mult);
+      dst[i + 1] = clampByte(lum + (gv - lum) * mult);
+      dst[i + 2] = clampByte(lum + (bv - lum) * mult);
     }
   }
   ctx.putImageData(img, x0, y0);
@@ -1099,7 +1565,8 @@ function applySpotHealDab(
 }
 
 /**
- * Applies a real Smudge dab by dragging a soft feathered copy of pixels from (fromX, fromY) to (cx, cy).
+ * Applies a composite-aware Smudge / Spatial Smear dab by dragging a soft feathered patch
+ * of live painted pixels (active layer composited over sampleCanvas) from (fromX, fromY) to (cx, cy).
  */
 function applySmudgeDab(
   ctx: CanvasRenderingContext2D,
@@ -1110,33 +1577,39 @@ function applySmudgeDab(
   cy: number,
   radius: number,
   strength: number,
+  alphaLock = false,
 ): void {
-  const source = sampleCanvas || ctx.canvas;
+  if (Math.hypot(cx - fromX, cy - fromY) < 0.2) return;
   const r = Math.max(3, Math.round(radius));
-  const patch = getDabScratchCanvas(r * 2, r * 2);
+  const dim = r * 2;
+  const patch = getDabScratchCanvas(dim, dim);
   const pCtx = patch.getContext('2d');
   if (!pCtx) return;
 
   pCtx.save();
-  pCtx.clearRect(0, 0, r * 2, r * 2);
+  pCtx.clearRect(0, 0, dim, dim);
   pCtx.globalCompositeOperation = 'source-over';
-  pCtx.drawImage(source, fromX - r, fromY - r, r * 2, r * 2, 0, 0, r * 2, r * 2);
+  if (sampleCanvas && sampleCanvas !== ctx.canvas) {
+    pCtx.drawImage(sampleCanvas, fromX - r, fromY - r, dim, dim, 0, 0, dim, dim);
+  }
+  pCtx.drawImage(ctx.canvas, fromX - r, fromY - r, dim, dim, 0, 0, dim, dim);
   pCtx.globalCompositeOperation = 'destination-in';
-  const grad = pCtx.createRadialGradient(r, r, r * 0.1, r, r, r);
-  grad.addColorStop(0, `rgba(0,0,0,${Math.max(0.12, Math.min(0.85, strength))})`);
+  const grad = pCtx.createRadialGradient(r, r, r * 0.08, r, r, r);
+  grad.addColorStop(0, `rgba(0,0,0,${Math.max(0.08, Math.min(0.86, strength))})`);
+  grad.addColorStop(0.7, `rgba(0,0,0,${Math.max(0.04, Math.min(0.45, strength * 0.55))})`);
   grad.addColorStop(1, 'rgba(0,0,0,0)');
   pCtx.fillStyle = grad;
-  pCtx.fillRect(0, 0, r * 2, r * 2);
+  pCtx.fillRect(0, 0, dim, dim);
   pCtx.restore();
 
   ctx.save();
-  ctx.globalCompositeOperation = 'source-over';
-  ctx.drawImage(patch, 0, 0, r * 2, r * 2, cx - r, cy - r, r * 2, r * 2);
+  ctx.globalCompositeOperation = alphaLock ? 'source-atop' : 'source-over';
+  ctx.drawImage(patch, 0, 0, dim, dim, cx - r, cy - r, dim, dim);
   ctx.restore();
 }
 
 /**
- * Samples a single pixel from a canvas safely for Wet Paint pigment pickup.
+ * Samples a single pixel from a canvas safely.
  */
 function sampleCanvasPixel(
   canvas: HTMLCanvasElement,
@@ -1153,28 +1626,135 @@ function sampleCanvasPixel(
 }
 
 /**
+ * Composite-aware pixel sampler: blends active layer pixel OVER sampleCanvas pixel so
+ * painting wet brushes on transparent Layer 1 over painted strokes or photos always samples
+ * exact visible color. When `ignoreDryWhitePaper` is true and the active layer is empty over
+ * blank white Background paper (rgb >= 249), returns null so fresh paint stays vivid & juicy
+ * on a blank page rather than diluting into dry paper!
+ */
+function sampleCompositePixel(
+  activeCanvas: HTMLCanvasElement,
+  sampleCanvas: HTMLCanvasElement | null | undefined,
+  x: number,
+  y: number,
+  ignoreDryWhitePaper = true,
+): { r: number; g: number; b: number; a: number } | null {
+  const top = sampleCanvasPixel(activeCanvas, x, y);
+  if (top && top.a >= 250) return top;
+  const below = sampleCanvas && sampleCanvas !== activeCanvas ? sampleCanvasPixel(sampleCanvas, x, y) : null;
+  if (!top || top.a <= 6) {
+    if (!below || below.a <= 6) return null;
+    if (ignoreDryWhitePaper && below.r >= 249 && below.g >= 249 && below.b >= 249) {
+      return null;
+    }
+    return below;
+  }
+  if (!below || below.a === 0) return top;
+  const ta = top.a / 255;
+  const ba = below.a / 255;
+  const outA = ta + ba * (1 - ta);
+  if (outA <= 0.001) return null;
+  return {
+    r: clampByte((top.r * ta + below.r * ba * (1 - ta)) / outA),
+    g: clampByte((top.g * ta + below.g * ba * (1 - ta)) / outA),
+    b: clampByte((top.b * ta + below.b * ba * (1 - ta)) / outA),
+    a: clampByte(outA * 255),
+  };
+}
+
+/**
+ * Samples real paper-grain height (0..1) from the cached procedural grain tile in world space.
+ */
+function sampleGrainHeight01(texId: BrushTextureId, x: number, y: number, textureScalePct = 100): number {
+  const id: BrushTextureId = texId && texId !== 'none' ? texId : 'watercolor-paper';
+  let entry = grainHeightCache.get(id);
+  if (!entry) {
+    const gCanvas = getGrainCanvas(id);
+    if (!gCanvas) return 0.5;
+    const gCtx = gCanvas.getContext('2d', { willReadFrequently: true });
+    if (!gCtx) return 0.5;
+    const img = gCtx.getImageData(0, 0, gCanvas.width, gCanvas.height);
+    entry = { data: img.data, w: gCanvas.width, h: gCanvas.height };
+    grainHeightCache.set(id, entry);
+  }
+  const scale = Math.max(0.25, Math.min(3, textureScalePct / 100));
+  const gx = (((Math.floor(x / scale)) % entry.w) + entry.w) % entry.w;
+  const gy = (((Math.floor(y / scale)) % entry.h) + entry.h) % entry.h;
+  const alphaByte = entry.data[(gy * entry.w + gx) * 4 + 3];
+  return alphaByte / 255;
+}
+
+/**
  * Draws a single high-performance brush dab onto a target 2D canvas context using
- * cached offscreen tip stamps, paper grain textures, color dynamics, and wet paint mixing.
+ * Corel Painter progressive Hard-to-Mixer dynamics, multi-bristle Kubelka-Munk pigment carry,
+ * Rebelle 5 directional impasto relief & wet watercolor diffusion, paper grain, and dual brush tips.
  */
 export function drawBrushDab(ctx: CanvasRenderingContext2D, opts: StampOptions): void {
-  const { brush, color, bgColor = '#111827', mode, pressure = 1, taperMult = 1, alphaLock = false } = opts;
+  const { brush, color, bgColor = '#111827', mode, pressure = 1, velocityPxPerMs = 0, taperMult = 1, alphaLock = false } = opts;
   const count = Math.max(1, Math.min(8, Math.round(brush.scatterCount ?? 1)));
+  // Krita Instant Preserve-Tip Eraser Mode: any brush becomes an eraser retaining its exact tip & paper grain
+  const isEraseOp = mode === 'eraser' || (mode === 'brush' && Boolean(brush.eraserMode));
+  const velMult =
+    (brush.velocitySize ?? 0) !== 0
+      ? computeVelocitySizeMultiplier(velocityPxPerMs, brush.velocitySize ?? 0)
+      : 1;
+
+  // Track stroke travel distance & hold time inside WetMixReservoir for Corel Hard-to-Mixer & depletion
+  const nowMs = opts.nowMs ?? (typeof performance !== 'undefined' ? performance.now() : Date.now());
+  if (opts.reservoir) {
+    const res = opts.reservoir;
+    if (typeof res.strokeStartMs !== 'number') res.strokeStartMs = nowMs;
+    if (typeof res.strokeDistancePx !== 'number') res.strokeDistancePx = 0;
+    if (typeof res.lastX === 'number' && typeof res.lastY === 'number') {
+      res.strokeDistancePx += Math.hypot(opts.x - res.lastX, opts.y - res.lastY);
+    }
+    res.lastX = opts.x;
+    res.lastY = opts.y;
+  }
+
+  const mixState = computeProgressiveMixState({
+    baseHardness: brush.hardness,
+    baseWetness: brush.wetness ?? 0,
+    basePaintLoad: brush.paintLoad ?? 100,
+    baseSmudge: brush.smudgeStrength ?? 0,
+    depletionRate: brush.depletionRate ?? 0,
+    autoMixOnHold: brush.autoMixOnHold ?? 0,
+    brushSize: brush.size,
+    strokeDistancePx: opts.reservoir?.strokeDistancePx ?? 0,
+    holdElapsedMs: opts.reservoir?.strokeStartMs ? Math.max(0, nowMs - opts.reservoir.strokeStartMs) : 0,
+    pressure,
+  });
+
+  const strokeAngleRad = ((opts.strokeAngleDeg ?? 0) * Math.PI) / 180;
 
   for (let d = 0; d < count; d++) {
     const sizeJitterMult = brush.sizeJitter > 0 ? 1 - (Math.random() * brush.sizeJitter) / 100 : 1;
     const opacityJitterMult = brush.opacityJitter > 0 ? 1 - (Math.random() * brush.opacityJitter) / 100 : 1;
 
-    const radius = Math.max(0.5, (brush.size * pressure * taperMult * sizeJitterMult) / 2);
+    const radius = Math.max(0.5, (brush.size * pressure * velMult * taperMult * sizeJitterMult) / 2);
     const scatterOffset = brush.scatter > 0 ? (brush.scatter / 100) * brush.size : 0;
     const dx = scatterOffset > 0 ? (Math.random() - 0.5) * 2 * scatterOffset : 0;
     const dy = scatterOffset > 0 ? (Math.random() - 0.5) * 2 * scatterOffset : 0;
     const cx = opts.x + dx;
     const cy = opts.y + dy;
 
-    const alpha = Math.max(0.01, Math.min(1, (brush.opacity / 100) * (brush.flow / 100) * opacityJitterMult));
+    const alpha = Math.max(
+      0.01,
+      Math.min(1, (brush.opacity / 100) * (brush.flow / 100) * opacityJitterMult * mixState.depositAlphaScale),
+    );
 
     if (mode === 'blur') {
       applyLocalBlurDab(ctx, cx, cy, radius, Math.max(0.25, alpha));
+      return;
+    }
+
+    if (mode === 'sharpen') {
+      applyLocalSharpenDab(ctx, cx, cy, radius, Math.max(0.2, alpha));
+      return;
+    }
+
+    if (mode === 'sponge-saturate' || mode === 'sponge-desaturate') {
+      applyLocalSpongeDab(ctx, cx, cy, radius, Math.max(0.2, alpha), mode === 'sponge-saturate');
       return;
     }
 
@@ -1186,39 +1766,29 @@ export function drawBrushDab(ctx: CanvasRenderingContext2D, opts: StampOptions):
     if (mode === 'smudge') {
       const fx = opts.fromX ?? cx;
       const fy = opts.fromY ?? cy;
-      applySmudgeDab(ctx, opts.sampleCanvas, fx, fy, cx, cy, radius, Math.max(0.25, alpha * 0.75));
+      applySmudgeDab(ctx, opts.sampleCanvas, fx, fy, cx, cy, radius, Math.max(0.25, alpha * 0.78), alphaLock);
       return;
     }
 
-    // Resolve Color Dynamics + Wet Paint Reservoir Mixing
-    let rgb = computeDabColor(color, bgColor, brush);
-    const wetness = brush.wetness ?? 0;
-    if (mode === 'brush' && wetness > 0 && opts.reservoir) {
-      const res = opts.reservoir;
-      if (!res.initialized) {
-        res.r = rgb.r;
-        res.g = rgb.g;
-        res.b = rgb.b;
-        res.initialized = true;
-      }
-      const sampled = sampleCanvasPixel(ctx.canvas, cx, cy) ?? (opts.sampleCanvas ? sampleCanvasPixel(opts.sampleCanvas, cx, cy) : null);
-      if (sampled && sampled.a > 12) {
-        const mixed = mixWetPigment(res, sampled, rgb, wetness, brush.paintLoad ?? 100);
-        res.r = mixed.r;
-        res.g = mixed.g;
-        res.b = mixed.b;
-      }
-      rgb = { r: res.r, g: res.g, b: res.b };
+    // Spatial pixel smear pass for Corel Hard-to-Mixer mixer phase, Palette Knife, and wet smudging brushes
+    if (
+      !isEraseOp &&
+      mode === 'brush' &&
+      mixState.effectiveSmudge > 4 &&
+      typeof opts.fromX === 'number' &&
+      typeof opts.fromY === 'number' &&
+      radius >= 2.5
+    ) {
+      const smearStrength = (mixState.effectiveSmudge / 100) * 0.72 * Math.max(0.35, pressure);
+      applySmudgeDab(ctx, opts.sampleCanvas, opts.fromX + dx, opts.fromY + dy, cx, cy, radius * 0.96, smearStrength, alphaLock);
     }
 
-    const dabR = mode === 'eraser' ? 0 : mode === 'dodge' ? 255 : mode === 'burn' ? 95 : rgb.r;
-    const dabG = mode === 'eraser' ? 0 : mode === 'dodge' ? 255 : mode === 'burn' ? 82 : rgb.g;
-    const dabB = mode === 'eraser' ? 0 : mode === 'dodge' ? 255 : mode === 'burn' ? 76 : rgb.b;
+    // Localized edge-melting smoothing pass during Corel Hard-to-Mixer hold/scrub phase
+    if (!isEraseOp && mode === 'brush' && mixState.effectiveSoften > 0.06 && radius >= 4) {
+      applyLocalBlurDab(ctx, cx, cy, radius * 0.92, mixState.effectiveSoften * 0.56);
+    }
 
-    const effectiveAlpha =
-      mode === 'dodge' ? alpha * 0.2 : mode === 'burn' ? alpha * 0.34 : alpha;
-
-    // Angle dynamics: base angle + optional follow-stroke tangent + angle jitter
+    // Angle & roundness dynamics
     let deg = brush.angle || 0;
     if (brush.angleFollowsStroke && typeof opts.strokeAngleDeg === 'number') {
       deg += opts.strokeAngleDeg;
@@ -1226,6 +1796,7 @@ export function drawBrushDab(ctx: CanvasRenderingContext2D, opts: StampOptions):
     if ((brush.angleJitter ?? 0) > 0) {
       deg += (Math.random() - 0.5) * 360 * ((brush.angleJitter ?? 0) / 100);
     }
+    const rad = (deg * Math.PI) / 180;
 
     let roundness = Math.max(10, Math.min(100, brush.roundness || 100));
     if ((brush.roundnessJitter ?? 0) > 0) {
@@ -1233,8 +1804,117 @@ export function drawBrushDab(ctx: CanvasRenderingContext2D, opts: StampOptions):
     }
     const scaleY = roundness / 100;
 
+    // Resolve effective perpendicular blade half-width (flat brushes with angle ~85° span full radius!)
+    const localAngleNorm = Math.abs((((brush.angle || 0) % 180) + 180) % 180);
+    const isPerpBlade = localAngleNorm > 45 && localAngleNorm < 135;
+    const strokeHalfWidth = isPerpBlade ? radius * 0.96 : radius * Math.max(0.42, scaleY * 0.94);
+
+    // Resolve Color Dynamics + Wet Paint Reservoir / Multi-Bristle Kubelka-Munk Mixing
+    const fgRgb = computeDabColor(color, bgColor, brush);
+    let rgb = fgRgb;
+    const effectiveWetness = mixState.effectiveWetness;
+    const effectivePaintLoad = mixState.effectivePaintLoad;
+    const bristleStreak01 = Math.max(0, Math.min(1, (brush.bristleStreaks ?? 0) / 100));
+    let activeBristleSlots: RgbColor[] | null = null;
+
+    if (!isEraseOp && mode === 'brush' && (effectiveWetness > 0 || brush.pigmentMix) && opts.reservoir) {
+      const res = opts.reservoir;
+      if (!res.initialized) {
+        res.r = fgRgb.r;
+        res.g = fgRgb.g;
+        res.b = fgRgb.b;
+        res.initialized = true;
+      }
+
+      if (bristleStreak01 > 0.08 && radius >= 4) {
+        const slotCount = Math.max(5, Math.min(11, Math.round(5 + bristleStreak01 * 6)));
+        if (!res.bristleSlots || res.bristleSlots.length !== slotCount) {
+          res.bristleSlots = createInitialBristleSlots(slotCount, { r: res.r, g: res.g, b: res.b });
+        }
+        const offsets = computeBristleOffsets(slotCount);
+        const perpX = -Math.sin(strokeAngleRad);
+        const perpY = Math.cos(strokeAngleRad);
+        const sampledSlots: Array<RgbColor | null> = offsets.map((off) => {
+          const sx = cx + perpX * off * strokeHalfWidth;
+          const sy = cy + perpY * off * strokeHalfWidth;
+          const px = sampleCompositePixel(ctx.canvas, opts.sampleCanvas, sx, sy, true);
+          return px && px.a > 12 ? { r: px.r, g: px.g, b: px.b } : null;
+        });
+
+        const nextSlots = stepMultiBristleSlots({
+          previousSlots: res.bristleSlots,
+          sampledSlots,
+          foreground: fgRgb,
+          wetness01: (effectiveWetness > 0 ? effectiveWetness : 52) / 100,
+          paintLoad01: effectivePaintLoad / 100,
+          useKubelkaMunk: Boolean(brush.pigmentMix),
+          lateralBleed: 0.08 + mixState.mixerPhase * 0.14,
+        });
+        res.bristleSlots = nextSlots;
+        activeBristleSlots = nextSlots;
+
+        // Keep center reservoir synced to average of bristle slots
+        let sr = 0, sg = 0, sb = 0;
+        for (const sl of nextSlots) {
+          sr += sl.r;
+          sg += sl.g;
+          sb += sl.b;
+        }
+        res.r = Math.round(sr / nextSlots.length);
+        res.g = Math.round(sg / nextSlots.length);
+        res.b = Math.round(sb / nextSlots.length);
+        rgb = { r: res.r, g: res.g, b: res.b };
+      } else {
+        const sampled = sampleCompositePixel(ctx.canvas, opts.sampleCanvas, cx, cy, true);
+        if (sampled && sampled.a > 12) {
+          const effectiveWet = effectiveWetness > 0 ? effectiveWetness : 52;
+          const mixed = mixWetPigment(
+            res,
+            sampled,
+            fgRgb,
+            effectiveWet,
+            effectivePaintLoad,
+            Boolean(brush.pigmentMix),
+          );
+          res.r = mixed.r;
+          res.g = mixed.g;
+          res.b = mixed.b;
+        }
+        rgb = { r: res.r, g: res.g, b: res.b };
+      }
+    }
+
+    // Rebelle 5 Watercolor Granulation: sample REAL paper grain valley height at world (cx, cy)
+    const granulation = brush.granulation ?? 0;
+    let grainAlphaMult = 1;
+    if (!isEraseOp && granulation > 0) {
+      const toothSample = sampleGrainHeight01(
+        brush.textureId ?? 'watercolor-paper',
+        cx,
+        cy,
+        brush.textureScale ?? 115,
+      );
+      const gFactor = computeGranulationFactor(toothSample, granulation / 100);
+      grainAlphaMult = Math.max(0.35, Math.min(1.25, gFactor));
+      const darken = 1 - Math.max(0, (gFactor - 0.65) * 0.18 * (granulation / 100));
+      rgb = {
+        r: clampByte(rgb.r * darken),
+        g: clampByte(rgb.g * darken),
+        b: clampByte(rgb.b * darken),
+      };
+    }
+
+    const dabR = isEraseOp ? 0 : mode === 'dodge' ? 255 : mode === 'burn' ? 95 : rgb.r;
+    const dabG = isEraseOp ? 0 : mode === 'dodge' ? 255 : mode === 'burn' ? 82 : rgb.g;
+    const dabB = isEraseOp ? 0 : mode === 'dodge' ? 255 : mode === 'burn' ? 76 : rgb.b;
+
+    const effectiveAlpha = Math.max(
+      0.01,
+      Math.min(1, (mode === 'dodge' ? alpha * 0.2 : mode === 'burn' ? alpha * 0.34 : alpha) * grainAlphaMult),
+    );
+
     ctx.save();
-    if (mode === 'eraser') {
+    if (isEraseOp) {
       ctx.globalCompositeOperation = 'destination-out';
     } else if (alphaLock) {
       ctx.globalCompositeOperation = 'source-atop';
@@ -1248,7 +1928,7 @@ export function drawBrushDab(ctx: CanvasRenderingContext2D, opts: StampOptions):
 
     if (mode === 'pencil') {
       ctx.translate(cx, cy);
-      if (deg !== 0) ctx.rotate((deg * Math.PI) / 180);
+      if (deg !== 0) ctx.rotate(rad);
       if (scaleY !== 1) ctx.scale(1, scaleY);
       ctx.fillStyle = `rgba(${dabR},${dabG},${dabB},${effectiveAlpha})`;
       ctx.fillRect(-radius, -radius, radius * 2, radius * 2);
@@ -1256,12 +1936,35 @@ export function drawBrushDab(ctx: CanvasRenderingContext2D, opts: StampOptions):
       continue;
     }
 
+    // Rebelle 5 Wet-on-Wet Watercolor Water Diffusion Halo (soft organic translucent bloom before core wash)
+    const waterDiff = brush.waterDiffusion ?? 0;
+    if (!isEraseOp && mode === 'brush' && waterDiff > 2 && radius >= 3) {
+      const wcSpec = computeWatercolorDiffusionSpec(rgb, waterDiff, Boolean(brush.wetEdges), effectiveAlpha);
+      if (wcSpec.haloAlpha > 0.004) {
+        const haloR = radius * wcSpec.haloRadiusScale;
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(strokeAngleRad);
+        const haloGrad = ctx.createRadialGradient(0, 0, radius * 0.3, 0, 0, haloR);
+        haloGrad.addColorStop(0, `rgba(${dabR},${dabG},${dabB},${wcSpec.haloAlpha * 0.55})`);
+        haloGrad.addColorStop(0.7, `rgba(${dabR},${dabG},${dabB},${wcSpec.haloAlpha * 0.35})`);
+        haloGrad.addColorStop(1, `rgba(${dabR},${dabG},${dabB},0)`);
+        ctx.fillStyle = haloGrad;
+        ctx.beginPath();
+        ctx.arc(0, 0, haloR, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    // Disable per-dab hard circular wet-edge outline when continuous waterDiffusion handles stroke-aligned edges
+    const stampWetEdges = Boolean(brush.wetEdges) && waterDiff <= 4;
     const stamp = getCachedTipStamp(
       brush.tipShape,
       radius,
-      brush.hardness,
+      mixState.effectiveHardness,
       brush.bristleCount ?? 12,
-      Boolean(brush.wetEdges),
+      stampWetEdges,
       dabR,
       dabG,
       dabB,
@@ -1276,12 +1979,13 @@ export function drawBrushDab(ctx: CanvasRenderingContext2D, opts: StampOptions):
     const texId = brush.textureId && brush.textureId !== 'none' ? brush.textureId : null;
     const texDepth = Math.max(0, Math.min(100, brush.textureDepth ?? 0)) / 100;
     const grain = texId && texDepth > 0.02 ? getGrainCanvas(texId) : null;
-    const useDual = Boolean(brush.dualBrushEnabled) && mode !== 'eraser';
+    const allowTexture = mode !== 'eraser';
+    const useDual = Boolean(brush.dualBrushEnabled) && allowTexture;
     const dualStamp = useDual
       ? getCachedTipStamp(
           brush.dualBrushTip ?? 'charcoal',
           Math.max(2, radius * ((brush.dualBrushScale ?? 85) / 100)),
-          Math.max(25, brush.hardness),
+          Math.max(25, mixState.effectiveHardness),
           Math.max(6, Math.round((brush.bristleCount ?? 12) * 0.8)),
           false,
           255,
@@ -1290,8 +1994,13 @@ export function drawBrushDab(ctx: CanvasRenderingContext2D, opts: StampOptions):
         )
       : null;
 
-    if ((grain && mode !== 'eraser') || dualStamp) {
-      // Modulate the cached stamp through paper grain and/or Dual Brush secondary tip mask
+    // Reduce base dab opacity slightly when rich multi-bristle ribbons are painted on top
+    const baseStampAlpha = activeBristleSlots
+      ? effectiveAlpha * (1 - bristleStreak01 * 0.45)
+      : effectiveAlpha;
+
+    ctx.save();
+    if ((grain && allowTexture) || dualStamp) {
       const dim = Math.ceil(radius * 2 + 4);
       const scratch = getDabScratchCanvas(dim, dim);
       const sCtx = scratch.getContext('2d');
@@ -1316,43 +2025,135 @@ export function drawBrushDab(ctx: CanvasRenderingContext2D, opts: StampOptions):
           sCtx.restore();
         }
 
-        if (grain && mode !== 'eraser') {
-          // Apply tileable paper grain aligned in document coordinates so strokes feel rooted on paper
+        if (grain && allowTexture) {
           const scale = Math.max(0.25, Math.min(3, (brush.textureScale ?? 100) / 100));
           const tileW = grain.width * scale;
           const tileH = grain.height * scale;
           const offX = -(((cx - dim / 2) % tileW) + tileW) % tileW;
           const offY = -(((cy - dim / 2) % tileH) + tileH) % tileH;
 
+          const effectiveDepth = Math.min(1, texDepth + (granulation / 100) * 0.22);
           sCtx.globalCompositeOperation = 'destination-in';
-          sCtx.globalAlpha = texDepth;
+          sCtx.globalAlpha = effectiveDepth;
           for (let ty = offY; ty < dim; ty += tileH) {
             for (let tx = offX; tx < dim; tx += tileW) {
               sCtx.drawImage(grain, tx, ty, tileW, tileH);
             }
           }
-          // Blend partial un-textured core when textureDepth < 1 so grain strength slider scales smoothly
-          if (texDepth < 0.99 && !dualStamp) {
+          if (effectiveDepth < 0.99 && !dualStamp) {
             sCtx.globalCompositeOperation = 'source-over';
-            sCtx.globalAlpha = 1 - texDepth;
+            sCtx.globalAlpha = 1 - effectiveDepth;
             sCtx.drawImage(stamp, 0, 0, stamp.width, stamp.height, 0, 0, dim, dim);
           }
         }
         sCtx.restore();
 
         ctx.translate(cx, cy);
-        if (deg !== 0) ctx.rotate((deg * Math.PI) / 180);
+        if (deg !== 0) ctx.rotate(rad);
         if (scaleY !== 1) ctx.scale(1, scaleY);
-        ctx.globalAlpha = effectiveAlpha;
+        ctx.globalAlpha = baseStampAlpha;
         ctx.drawImage(scratch, 0, 0, dim, dim, -dim / 2, -dim / 2, dim, dim);
       }
     } else {
       ctx.translate(cx, cy);
-      if (deg !== 0) ctx.rotate((deg * Math.PI) / 180);
+      if (deg !== 0) ctx.rotate(rad);
       if (scaleY !== 1) ctx.scale(1, scaleY);
-      ctx.globalAlpha = effectiveAlpha;
+      ctx.globalAlpha = baseStampAlpha;
       const drawDim = radius * 2 + 4;
       ctx.drawImage(stamp, -drawDim / 2, -drawDim / 2, drawDim, drawDim);
+    }
+    ctx.restore();
+
+    // Stroke-aligned physical passes (Multi-Bristle Pigment Ribbons, Capillary Watercolor Edges & 3D Impasto Ridges)
+    if (!isEraseOp && mode === 'brush' && radius >= 3) {
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(strokeAngleRad);
+
+      // 1) Multi-Bristle Independent Pigment Ribbons (Corel Sargent / Rebelle 5 Oil / Palette Knife)
+      if (activeBristleSlots && radius >= 4) {
+        const slotCount = activeBristleSlots.length;
+        const offsets = computeBristleOffsets(slotCount);
+        const streakAlpha = Math.min(0.92, effectiveAlpha * (0.5 + bristleStreak01 * 0.44));
+        const filamentHalfW = Math.max(1.2, (strokeHalfWidth * 1.55) / slotCount);
+        const filamentLen = isPerpBlade ? Math.max(3.5, radius * scaleY * 0.95) : radius * 0.85;
+        ctx.globalAlpha = streakAlpha;
+        for (let i = 0; i < slotCount; i++) {
+          const sc = activeBristleSlots[i];
+          const py = offsets[i] * strokeHalfWidth;
+          const microJitter = ((i * 37) % 7 - 3) * 0.04 * radius;
+          ctx.fillStyle = `rgb(${sc.r},${sc.g},${sc.b})`;
+          ctx.beginPath();
+          ctx.ellipse(microJitter, py, filamentLen, filamentHalfW, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // 2) Rebelle 5 Continuous Stroke-Aligned Capillary Wet Edges (zero circular dab stepping!)
+      if (brush.wetEdges && waterDiff > 4 && radius >= 4) {
+        const wcSpec = computeWatercolorDiffusionSpec(rgb, waterDiff, true, effectiveAlpha);
+        if (wcSpec.rimAlpha > 0.008) {
+          const edgeOffset = strokeHalfWidth * 0.9;
+          const edgeW = Math.max(2.2, radius * 0.16);
+          const edgeLen = Math.max(4, radius * 0.42);
+          ctx.globalCompositeOperation = alphaLock ? 'source-atop' : 'multiply';
+          ctx.globalAlpha = Math.min(0.22, wcSpec.rimAlpha * 0.42);
+          ctx.fillStyle = `rgb(${wcSpec.rimColor.r},${wcSpec.rimColor.g},${wcSpec.rimColor.b})`;
+          // Top & bottom outer capillary borders along the liquid wash ribbon
+          ctx.beginPath();
+          ctx.ellipse(0, -edgeOffset, edgeLen, edgeW * 0.55, 0, 0, Math.PI * 2);
+          ctx.ellipse(0, edgeOffset, edgeLen, edgeW * 0.55, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // 3) Rebelle 5 Directional Sculpted Bristle-Groove 3D Impasto Relief (warm pigment-tinted shadows!)
+      const impastoDepth = brush.impastoDepth ?? 0;
+      if (impastoDepth > 4 && radius >= 4) {
+        const frame = computeImpastoLightFrame(impastoDepth, radius, strokeAngleRad, mixState.remainingLoad01);
+        const ridgeOffsets = computeBristleOffsets(frame.ridgeCount);
+        const ridgeLen = isPerpBlade ? Math.max(4, radius * scaleY * 1.1) : radius * 0.72;
+        const ridgeWidth = Math.max(0.9, Math.min(2.2, radius * 0.048));
+        // Pigment-tinted groove shadow (keeps Yellow impasto golden-ochre instead of charcoal mud!)
+        const shR = clampByte(dabR * 0.62);
+        const shG = clampByte(dabG * 0.58);
+        const shB = clampByte(dabB * 0.64);
+
+        ctx.lineCap = 'round';
+        ctx.lineWidth = ridgeWidth;
+
+        // Top-left sunlit specular catch along individual raised bristle ridges
+        if (frame.highlightAlpha > 0.01) {
+          ctx.globalCompositeOperation = 'screen';
+          ctx.globalAlpha = Math.min(0.28, effectiveAlpha * frame.highlightAlpha * 0.9);
+          ctx.strokeStyle = 'rgba(255,253,245,0.92)';
+          for (let i = 0; i < ridgeOffsets.length; i++) {
+            const ry = ridgeOffsets[i] * strokeHalfWidth * 0.9;
+            const span = ridgeLen * (0.78 + ((i * 19) % 5) * 0.06);
+            ctx.beginPath();
+            ctx.moveTo(-span - 0.5, ry - 0.9);
+            ctx.lineTo(span - 0.5, ry - 0.9);
+            ctx.stroke();
+          }
+        }
+
+        // Opposing warm-tinted micro-trough cast shadows beside each raised ridge
+        if (frame.shadowAlpha > 0.01) {
+          ctx.globalCompositeOperation = 'multiply';
+          ctx.globalAlpha = Math.min(0.24, effectiveAlpha * frame.shadowAlpha * 0.75);
+          ctx.strokeStyle = `rgb(${shR},${shG},${shB})`;
+          for (let i = 0; i < ridgeOffsets.length; i++) {
+            const ry = ridgeOffsets[i] * strokeHalfWidth * 0.9;
+            const span = ridgeLen * (0.78 + ((i * 19) % 5) * 0.06);
+            ctx.beginPath();
+            ctx.moveTo(-span + 0.6, ry + 1.0);
+            ctx.lineTo(span + 0.6, ry + 1.0);
+            ctx.stroke();
+          }
+        }
+      }
+
+      ctx.restore();
     }
 
     ctx.restore();
@@ -1379,6 +2180,8 @@ export function drawBrushSegment(
     reservoir?: WetMixReservoir;
     progressStart?: number;
     progressEnd?: number;
+    velocityPxPerMs?: number;
+    nowMs?: number;
   },
 ): void {
   const dist = Math.hypot(to.x - from.x, to.y - from.y);
@@ -1413,11 +2216,13 @@ export function drawBrushSegment(
       brush,
       mode,
       pressure: interpP,
+      velocityPxPerMs: extra?.velocityPxPerMs,
       strokeAngleDeg,
       taperMult,
       alphaLock: extra?.alphaLock,
       reservoir: extra?.reservoir,
       sampleCanvas,
+      nowMs: extra?.nowMs,
     });
     prevX = x;
     prevY = y;
@@ -1444,7 +2249,7 @@ export function renderBrushStrokePreview(
 
   const scaledSize = Math.min(h * 0.52, Math.max(4, brush.size * 0.52));
   const previewBrush: BrushSettings = { ...brush, size: scaledSize };
-  const reservoir: WetMixReservoir = { r: 0, g: 0, b: 0, initialized: false };
+  const reservoir = createWetMixReservoir(0);
 
   const count = 34;
   const pts: Array<{ x: number; y: number; pressure: number; u: number }> = [];
@@ -1475,6 +2280,7 @@ export function renderBrushStrokePreview(
         reservoir,
         progressStart: pts[i - 1].u,
         progressEnd: pts[i].u,
+        nowMs: i * 55,
       },
     );
   }
@@ -1482,4 +2288,80 @@ export function renderBrushStrokePreview(
 
 export function getPresetColorHex(rgb: { r: number; g: number; b: number }): string {
   return rgbToHex(rgb.r, rgb.g, rgb.b);
+}
+
+const brushThumbCache = new Map<string, string>();
+
+/**
+ * Generates and caches a crisp transparent-background mini stroke ribbon preview PNG
+ * for any BrushPreset (used in the compact right-click Brush HUD & Brush Gallery).
+ */
+export function getBrushPresetStrokeThumb(preset: BrushPreset, strokeColor = '#e2e8f0'): string {
+  if (typeof document === 'undefined') return '';
+  const key = `${preset.id}|${strokeColor}`;
+  const hit = brushThumbCache.get(key);
+  if (hit) return hit;
+
+  const w = 132;
+  const h = 24;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return '';
+
+  const base = createDefaultBrushSettings(preset.settings);
+  const scaledSize = Math.min(12.5, Math.max(3.5, base.size * 0.28));
+  const previewBrush: BrushSettings = {
+    ...base,
+    size: scaledSize,
+    opacity: Math.max(82, base.opacity),
+    flow: Math.max(85, base.flow),
+    spacing: Math.min(26, base.spacing),
+    wetness: 0,
+    impastoDepth: 0,
+    pigmentMix: false,
+    smudgeStrength: 0,
+    autoMixOnHold: 0,
+    bristleStreaks: 0,
+    waterDiffusion: 0,
+  };
+  const reservoir = createWetMixReservoir(0);
+
+  const count = 26;
+  const padX = 11;
+  const pts: Array<{ x: number; y: number; pressure: number; u: number }> = [];
+  for (let i = 0; i <= count; i++) {
+    const u = i / count;
+    const pressure = Math.sin(u * Math.PI) * 0.78 + 0.22;
+    pts.push({
+      x: padX + u * (w - padX * 2),
+      y: h / 2 + Math.sin(u * Math.PI * 2) * 5.2,
+      pressure,
+      u,
+    });
+  }
+  for (let i = 1; i < pts.length; i++) {
+    drawBrushSegment(
+      ctx,
+      pts[i - 1],
+      pts[i],
+      strokeColor,
+      previewBrush,
+      'brush',
+      pts[i].pressure,
+      pts[i - 1].pressure,
+      c,
+      {
+        bgColor: '#0f172a',
+        reservoir,
+        progressStart: pts[i - 1].u,
+        progressEnd: pts[i].u,
+        nowMs: i * 40,
+      },
+    );
+  }
+  const url = c.toDataURL('image/png');
+  brushThumbCache.set(key, url);
+  return url;
 }
