@@ -23,6 +23,16 @@ import {
   applyUnsharpMask,
   applyVignette,
 } from '../engine/filters';
+import {
+  applyBlackAndWhiteMixer,
+  applyChannelMixer,
+  applyDistortSpherize,
+  applyDistortTwirl,
+  applyDistortWave,
+  applySelectiveColor,
+  applyShadowsHighlights,
+} from '../engine/proFilters';
+import type { SelectiveColorRange } from '../engine/proFilters';
 
 export interface FilterParams {
   radius: number;
@@ -48,9 +58,42 @@ export interface FilterParams {
   radialMode: 'zoom' | 'spin';
   offsetX: number;
   offsetY: number;
+  // Black & White 6-Channel Mixer
+  bwReds: number;
+  bwYellows: number;
+  bwGreens: number;
+  bwCyans: number;
+  bwBlues: number;
+  bwMagentas: number;
+  // Channel Mixer (3x3 RGB)
+  cmRR: number;
+  cmRG: number;
+  cmRB: number;
+  cmGR: number;
+  cmGG: number;
+  cmGB: number;
+  cmBR: number;
+  cmBG: number;
+  cmBB: number;
+  // Selective Color
+  scRange: SelectiveColorRange;
+  scCyan: number;
+  scMagenta: number;
+  scYellow: number;
+  scBlack: number;
+  // Shadows / Highlights
+  shShadows: number;
+  shHighlights: number;
+  shMidtoneContrast: number;
+  // Distort (Spherize / Twirl / Wave)
+  distortAmount: number;
+  twirlAngle: number;
+  twirlRadius: number;
+  waveAmplitude: number;
+  waveLength: number;
 }
 
-const DEFAULT_PARAMS: FilterParams = {
+export const DEFAULT_FILTER_PARAMS: FilterParams = {
   radius: 6,
   distance: 14,
   angle: 0,
@@ -74,7 +117,37 @@ const DEFAULT_PARAMS: FilterParams = {
   radialMode: 'zoom',
   offsetX: 128,
   offsetY: 128,
+  bwReds: 40,
+  bwYellows: 60,
+  bwGreens: 40,
+  bwCyans: 60,
+  bwBlues: 20,
+  bwMagentas: 80,
+  cmRR: 100,
+  cmRG: 0,
+  cmRB: 0,
+  cmGR: 0,
+  cmGG: 100,
+  cmGB: 0,
+  cmBR: 0,
+  cmBG: 0,
+  cmBB: 100,
+  scRange: 'reds',
+  scCyan: 0,
+  scMagenta: 0,
+  scYellow: 0,
+  scBlack: 0,
+  shShadows: 35,
+  shHighlights: 20,
+  shMidtoneContrast: 8,
+  distortAmount: 55,
+  twirlAngle: 120,
+  twirlRadius: 85,
+  waveAmplitude: 14,
+  waveLength: 64,
 };
+
+const DEFAULT_PARAMS = DEFAULT_FILTER_PARAMS;
 
 function getInitialParams(type: FilterDialogType): FilterParams {
   if (type === 'high-pass') return { ...DEFAULT_PARAMS, radius: 4 };
@@ -86,6 +159,10 @@ function getInitialParams(type: FilterDialogType): FilterParams {
   if (type === 'oil-paint') return { ...DEFAULT_PARAMS, radius: 3 };
   if (type === 'offset') return { ...DEFAULT_PARAMS, offsetX: 128, offsetY: 128 };
   if (type === 'threshold') return { ...DEFAULT_PARAMS, threshold: 128 };
+  if (type === 'channel-mixer') return { ...DEFAULT_PARAMS, monochrome: false };
+  if (type === 'spherize') return { ...DEFAULT_PARAMS, distortAmount: 55 };
+  if (type === 'twirl') return { ...DEFAULT_PARAMS, twirlAngle: 120, twirlRadius: 85 };
+  if (type === 'wave') return { ...DEFAULT_PARAMS, waveAmplitude: 14, waveLength: 64, angle: 0 };
   return { ...DEFAULT_PARAMS };
 }
 
@@ -137,6 +214,69 @@ export function runFilterOnPixels(
       return applyThreshold(data, p.threshold);
     case 'posterize':
       return applyPosterize(data, p.levels);
+    case 'black-and-white': {
+      const out = new Uint8ClampedArray(data);
+      applyBlackAndWhiteMixer(out, {
+        reds: p.bwReds,
+        yellows: p.bwYellows,
+        greens: p.bwGreens,
+        cyans: p.bwCyans,
+        blues: p.bwBlues,
+        magentas: p.bwMagentas,
+      });
+      return out;
+    }
+    case 'channel-mixer': {
+      const out = new Uint8ClampedArray(data);
+      applyChannelMixer(out, {
+        redFromR: p.cmRR,
+        redFromG: p.cmRG,
+        redFromB: p.cmRB,
+        greenFromR: p.cmGR,
+        greenFromG: p.cmGG,
+        greenFromB: p.cmGB,
+        blueFromR: p.cmBR,
+        blueFromG: p.cmBG,
+        blueFromB: p.cmBB,
+        monochrome: p.monochrome,
+      });
+      return out;
+    }
+    case 'selective-color': {
+      const out = new Uint8ClampedArray(data);
+      applySelectiveColor(out, {
+        range: p.scRange,
+        cyan: p.scCyan,
+        magenta: p.scMagenta,
+        yellow: p.scYellow,
+        black: p.scBlack,
+      });
+      return out;
+    }
+    case 'shadows-highlights': {
+      const out = new Uint8ClampedArray(data);
+      applyShadowsHighlights(out, {
+        shadows: p.shShadows,
+        highlights: p.shHighlights,
+        midtoneContrast: p.shMidtoneContrast,
+      });
+      return out;
+    }
+    case 'spherize': {
+      const out = new Uint8ClampedArray(data);
+      applyDistortSpherize(out, width, height, p.distortAmount);
+      return out;
+    }
+    case 'twirl': {
+      const out = new Uint8ClampedArray(data);
+      applyDistortTwirl(out, width, height, p.twirlAngle, p.twirlRadius);
+      return out;
+    }
+    case 'wave': {
+      const out = new Uint8ClampedArray(data);
+      applyDistortWave(out, width, height, p.waveAmplitude, p.waveLength, p.angle);
+      return out;
+    }
     default:
       return data;
   }
@@ -163,6 +303,13 @@ const TITLES: Record<FilterDialogType, string> = {
   'color-balance': 'Color Balance',
   threshold: 'Threshold',
   posterize: 'Posterize',
+  'black-and-white': 'Black & White (6-Channel Mixer)',
+  'channel-mixer': 'Channel Mixer (RGB Matrix)',
+  'selective-color': 'Selective Color',
+  'shadows-highlights': 'Shadows / Highlights',
+  spherize: 'Distort: Spherize / Pinch',
+  twirl: 'Distort: Twirl',
+  wave: 'Distort: Wave',
 };
 
 interface FilterModalProps {
@@ -437,6 +584,109 @@ export const FilterModal: React.FC<FilterModalProps> = ({ type, sourceCanvas, on
             )}
             {type === 'threshold' && slider('Threshold Level', 'threshold', 1, 254, 1)}
             {type === 'posterize' && slider('Color Levels', 'levels', 2, 16, 1)}
+            {type === 'black-and-white' && (
+              <div className="space-y-2 max-h-52 overflow-y-auto pr-1">
+                <div className="flex flex-wrap gap-1 pb-1">
+                  {[
+                    { name: 'Default', v: { bwReds: 40, bwYellows: 60, bwGreens: 40, bwCyans: 60, bwBlues: 20, bwMagentas: 80 } },
+                    { name: 'High Contrast Red', v: { bwReds: 110, bwYellows: 90, bwGreens: 10, bwCyans: -20, bwBlues: -40, bwMagentas: 50 } },
+                    { name: 'Infrared', v: { bwReds: -70, bwYellows: 160, bwGreens: 200, bwCyans: 50, bwBlues: -90, bwMagentas: -30 } },
+                    { name: 'Darker Sky', v: { bwReds: 45, bwYellows: 70, bwGreens: 45, bwCyans: 15, bwBlues: -30, bwMagentas: 60 } },
+                  ].map((pr) => (
+                    <button
+                      key={pr.name}
+                      type="button"
+                      onClick={() => setParams((prev) => ({ ...prev, ...pr.v }))}
+                      className="px-2 py-0.5 rounded bg-[var(--ps-bg-control)] hover:bg-[var(--ps-bg-control-hover)] text-[10px] cursor-pointer"
+                    >
+                      {pr.name}
+                    </button>
+                  ))}
+                </div>
+                {slider('Reds', 'bwReds', -100, 200, 1, '%')}
+                {slider('Yellows', 'bwYellows', -100, 200, 1, '%')}
+                {slider('Greens', 'bwGreens', -100, 200, 1, '%')}
+                {slider('Cyans', 'bwCyans', -100, 200, 1, '%')}
+                {slider('Blues', 'bwBlues', -100, 200, 1, '%')}
+                {slider('Magentas', 'bwMagentas', -100, 200, 1, '%')}
+              </div>
+            )}
+            {type === 'channel-mixer' && (
+              <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                <label className="flex items-center gap-2 text-xs cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={params.monochrome}
+                    onChange={(e) => set('monochrome', e.target.checked)}
+                  />
+                  <span>Monochrome Output (uses Red row mix)</span>
+                </label>
+                <div className="text-[10px] font-semibold text-red-400 uppercase tracking-wider">Output Red Channel</div>
+                {slider('Red ← Red', 'cmRR', -150, 200, 1, '%')}
+                {slider('Red ← Green', 'cmRG', -150, 200, 1, '%')}
+                {slider('Red ← Blue', 'cmRB', -150, 200, 1, '%')}
+                {!params.monochrome && (
+                  <>
+                    <div className="text-[10px] font-semibold text-emerald-400 uppercase tracking-wider pt-1">Output Green Channel</div>
+                    {slider('Green ← Red', 'cmGR', -150, 200, 1, '%')}
+                    {slider('Green ← Green', 'cmGG', -150, 200, 1, '%')}
+                    {slider('Green ← Blue', 'cmGB', -150, 200, 1, '%')}
+                    <div className="text-[10px] font-semibold text-sky-400 uppercase tracking-wider pt-1">Output Blue Channel</div>
+                    {slider('Blue ← Red', 'cmBR', -150, 200, 1, '%')}
+                    {slider('Blue ← Green', 'cmBG', -150, 200, 1, '%')}
+                    {slider('Blue ← Blue', 'cmBB', -150, 200, 1, '%')}
+                  </>
+                )}
+              </div>
+            )}
+            {type === 'selective-color' && (
+              <div className="space-y-2.5">
+                <label className="flex items-center justify-between text-[11px]">
+                  <span className="text-[var(--ps-text-muted)]">Target Color Range</span>
+                  <select
+                    aria-label="Selective color target range"
+                    value={params.scRange}
+                    onChange={(e) => set('scRange', e.target.value as SelectiveColorRange)}
+                    className="bg-[var(--ps-bg-control)] border border-[var(--ps-border-subtle)] rounded px-2 py-1 text-[11px] capitalize"
+                  >
+                    {(['reds', 'yellows', 'greens', 'cyans', 'blues', 'magentas', 'whites', 'neutrals', 'blacks'] as SelectiveColorRange[]).map((r) => (
+                      <option key={r} value={r}>
+                        {r}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {slider('Cyan', 'scCyan', -100, 100, 1, '%')}
+                {slider('Magenta', 'scMagenta', -100, 100, 1, '%')}
+                {slider('Yellow', 'scYellow', -100, 100, 1, '%')}
+                {slider('Black', 'scBlack', -100, 100, 1, '%')}
+              </div>
+            )}
+            {type === 'shadows-highlights' && (
+              <>
+                {slider('Lift Shadows', 'shShadows', 0, 100, 1, '%')}
+                {slider('Recover Highlights', 'shHighlights', 0, 100, 1, '%')}
+                {slider('Midtone Contrast', 'shMidtoneContrast', -50, 50, 1)}
+              </>
+            )}
+            {type === 'spherize' && (
+              <>
+                {slider('Amount (−Pinch / +Spherize)', 'distortAmount', -100, 100, 1, '%')}
+              </>
+            )}
+            {type === 'twirl' && (
+              <>
+                {slider('Twirl Angle', 'twirlAngle', -540, 540, 5, '°')}
+                {slider('Effect Radius', 'twirlRadius', 15, 100, 1, '%')}
+              </>
+            )}
+            {type === 'wave' && (
+              <>
+                {slider('Wave Amplitude', 'waveAmplitude', 1, 60, 1, 'px')}
+                {slider('Wavelength', 'waveLength', 16, 220, 2, 'px')}
+                {slider('Phase Shift', 'angle', 0, 360, 5, '°')}
+              </>
+            )}
           </div>
         </div>
 

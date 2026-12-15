@@ -76,6 +76,7 @@ export const BRUSH_CURSOR_TOOLS: ReadonlySet<ToolId> = new Set<ToolId>([
   'dodge',
   'burn',
   'sponge',
+  'quick-select',
 ]);
 
 export function isBrushCursorTool(tool: ToolId): boolean {

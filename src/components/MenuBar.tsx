@@ -23,6 +23,7 @@ import {
 import { getTranslations } from '../i18n/translations';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { ShoalLogo } from './ShoalLogo';
+import { COMPOSITION_GUIDE_OPTIONS, type CompositionGuideType } from '../engine/studioProFeatures';
 
 export interface MenuActionHandlers {
   onNewDocument: () => void;
@@ -32,6 +33,9 @@ export interface MenuActionHandlers {
   onSaveOffline: () => void;
   onExportPsd: () => void;
   onExportShoal: () => void;
+  onQuickExportPng?: () => void;
+  onExportVisibleLayersPng?: () => void;
+  onCloseActiveTab?: () => void;
   onOpenExportModal: () => void;
   onOpenCloudModal: () => void;
   onOpenCommandPalette: () => void;
@@ -55,15 +59,34 @@ export interface MenuActionHandlers {
   onOpenCanvasSize: () => void;
   onCropToSelection: () => void;
   onOpenFilter: (type: FilterDialogType) => void;
-  onQuickFilter: (kind: 'invert' | 'grayscale' | 'sepia' | 'find-edges' | 'auto-contrast') => void;
+  onQuickFilter: (
+    kind:
+      | 'invert'
+      | 'grayscale'
+      | 'sepia'
+      | 'find-edges'
+      | 'auto-contrast'
+      | 'auto-tone'
+      | 'auto-color'
+      | 'equalize'
+      | 'clouds'
+      | 'difference-clouds',
+  ) => void;
+  onOpenMatchColor?: () => void;
+  onDuplicateDocument?: () => void;
   onFlipCanvas: (dir: 'horizontal' | 'vertical') => void;
   onRotateCanvas90: () => void;
+  onRotateCanvasCCW?: () => void;
+  onRotateCanvas180?: () => void;
   onAddLayer: () => void;
   onAddVectorLayer: () => void;
   onAddTextLayer: () => void;
   onAddOrToggleMask: () => void;
   onToggleAlphaLock: () => void;
+  onTogglePositionLock?: () => void;
   onToggleClippingMask: () => void;
+  onSoloActiveLayer?: () => void;
+  onDeleteHiddenLayers?: () => void;
   onRasterizeLayer: () => void;
   onDuplicateLayer: () => void;
   onDeleteLayer: () => void;
@@ -76,12 +99,18 @@ export interface MenuActionHandlers {
   onSelectAll: () => void;
   onDeselect: () => void;
   onInvertSelection: () => void;
+  onOpenSelectModify?: (op?: 'expand' | 'contract' | 'feather' | 'border') => void;
+  onSelectGrow?: () => void;
+  onSelectSimilar?: () => void;
   onZoomIn: () => void;
   onZoomOut: () => void;
   onZoomFit: () => void;
   onZoom100: () => void;
   onToggleRulers: () => void;
   onToggleGrid: () => void;
+  onOpenNewGuideLayout?: () => void;
+  onToggleLockGuides?: () => void;
+  onToggleSnapToGuides?: () => void;
   onToggleViewFlip: () => void;
   onToggleGrayscaleProof: () => void;
   onResetViewRotation: () => void;
@@ -93,10 +122,29 @@ export interface MenuActionHandlers {
   onResetWorkspaceLayout: () => void;
   onToggleRightPanel: () => void;
   onOpenCollabModal: () => void;
+  onOpenActionsModal?: () => void;
+  onFloatActiveDocument?: () => void;
+  onConsolidateAllTabs?: () => void;
+  onMinimizeActiveDocument?: () => void;
+  onRestoreAllMinimized?: () => void;
   onSwitchRightTab: (tab: string) => void;
   onPurgeMemory?: () => void;
   onToggleMobileWorkspace?: () => void;
   onOpenDocsHelp: () => void;
+  onCopyMerged?: () => void;
+  onStrokeSelection?: () => void;
+  onSelectSubject?: () => void;
+  onRemoveBackground?: () => void;
+  onSelectActiveLayerPixels?: () => void;
+  onToggleGuides?: () => void;
+  onClearGuides?: () => void;
+  onTrimTransparent?: () => void;
+  onOpenRefineEdge?: () => void;
+  onOpenColorRange?: () => void;
+  onCreateMaskFromSelection?: () => void;
+  onChangeCompositionGuide?: (guide: CompositionGuideType) => void;
+  onToggleReferenceWindow?: () => void;
+  onOpenTimelapse?: () => void;
 }
 
 interface MenuItemDef {
@@ -115,6 +163,12 @@ interface MenuBarProps {
   canRedo: boolean;
   showRulers: boolean;
   showGrid: boolean;
+  showGuides?: boolean;
+  lockGuides?: boolean;
+  snapToGuides?: boolean;
+  guidesCount?: number;
+  minimizedTabCount?: number;
+  isRecordingAction?: boolean;
   viewFlipX: boolean;
   grayscaleProof: boolean;
   cursorStyle: CursorStyle;
@@ -124,6 +178,8 @@ interface MenuBarProps {
   workspaceMode: 'personal' | 'shared';
   workspaceCode: string | null;
   peerCount: number;
+  compositionGuide?: CompositionGuideType;
+  referenceWindowOpen?: boolean;
   handlers: MenuActionHandlers;
 }
 
@@ -134,6 +190,12 @@ export const MenuBar: React.FC<MenuBarProps> = ({
   canRedo,
   showRulers,
   showGrid,
+  showGuides = true,
+  lockGuides = false,
+  snapToGuides = true,
+  guidesCount = 0,
+  minimizedTabCount = 0,
+  isRecordingAction = false,
   viewFlipX,
   grayscaleProof,
   cursorStyle,
@@ -143,6 +205,8 @@ export const MenuBar: React.FC<MenuBarProps> = ({
   workspaceMode,
   workspaceCode,
   peerCount,
+  compositionGuide = 'none',
+  referenceWindowOpen = false,
   handlers,
 }) => {
   const t = getTranslations(locale);
@@ -180,18 +244,22 @@ export const MenuBar: React.FC<MenuBarProps> = ({
       id: 'file',
       label: t.menu.file,
       items: [
-        { label: t.actions.newDoc, shortcut: 'Ctrl+N', onClick: handlers.onNewDocument },
-        { label: t.actions.openFile, shortcut: 'Ctrl+O', onClick: handlers.onOpenFile },
+        { label: `${t.actions.newDoc} (New Tab)`, shortcut: 'Ctrl+N', onClick: handlers.onNewDocument },
+        { label: `${t.actions.openFile} (New Tab)`, shortcut: 'Ctrl+O', onClick: handlers.onOpenFile },
         { label: 'Place Embedded (Import as Layer)...', shortcut: 'Shift+Ctrl+P', onClick: handlers.onPlaceFileAsLayer },
         { label: 'Load Tracing Reference Image...', onClick: handlers.onLoadTracingRef },
         { label: 'Local Vault & Cloud Documents...', onClick: handlers.onOpenCloudModal },
+        { label: 'Close Active Document Tab', shortcut: 'Ctrl+W', onClick: handlers.onCloseActiveTab },
         { divider: true },
         { label: t.actions.saveOffline, shortcut: 'Ctrl+S', onClick: handlers.onSaveOffline },
         { label: t.actions.saveCloud, onClick: handlers.onSaveCloud },
         { divider: true },
+        { label: 'Quick Export as PNG', onClick: handlers.onQuickExportPng },
+        { label: 'Export Visible Layers as Separate PNGs', onClick: handlers.onExportVisibleLayersPng },
         { label: 'Export Native .shoal Archive...', onClick: handlers.onExportShoal },
         { label: t.actions.exportPsd, onClick: handlers.onExportPsd },
         { label: 'Universal Export Studio (12 Formats)...', shortcut: 'Shift+Ctrl+E', onClick: handlers.onOpenExportModal },
+        { label: 'Time-Lapse Replay & WebM Export...', onClick: handlers.onOpenTimelapse },
         { label: t.actions.shareSocial, onClick: handlers.onOpenExportModal },
       ],
     },
@@ -204,10 +272,12 @@ export const MenuBar: React.FC<MenuBarProps> = ({
         { divider: true },
         { label: 'Cut', shortcut: 'Ctrl+X', onClick: handlers.onCut },
         { label: 'Copy', shortcut: 'Ctrl+C', onClick: handlers.onCopy },
+        { label: 'Copy Merged', shortcut: 'Shift+Ctrl+C', onClick: handlers.onCopyMerged },
         { label: 'Paste (or Clipboard Image)', shortcut: 'Ctrl+V', onClick: handlers.onPaste },
         { divider: true },
         { label: 'Free Transform', shortcut: 'Ctrl+T', onClick: handlers.onFreeTransform },
         { label: 'Content-Aware Fill...', shortcut: 'Shift+F5', onClick: handlers.onContentAwareFill },
+        { label: 'Stroke Selection...', onClick: handlers.onStrokeSelection },
         { label: 'Fill with Foreground', shortcut: 'Alt+Backspace', onClick: handlers.onFillForeground },
         { label: 'Fill with Background', shortcut: 'Ctrl+Backspace', onClick: handlers.onFillBackground },
         { label: 'Clear Selection / Layer', shortcut: 'Delete', onClick: handlers.onClearLayer },
@@ -222,6 +292,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({
       id: 'image',
       label: t.menu.image,
       items: [
+        { label: 'Duplicate Document (New Tab)', onClick: handlers.onDuplicateDocument },
         { label: 'Image Trace to Editable Vector...', shortcut: 'Shift+Ctrl+K', onClick: handlers.onOpenVectorTrace },
         { divider: true },
         { label: 'Adjustments: Curves...', shortcut: 'Ctrl+M', onClick: handlers.onOpenCurves },
@@ -229,20 +300,31 @@ export const MenuBar: React.FC<MenuBarProps> = ({
         { label: 'Adjustments: Brightness / Contrast...', onClick: () => handlers.onOpenFilter('brightness-contrast') },
         { label: 'Adjustments: Hue / Saturation...', shortcut: 'Ctrl+U', onClick: () => handlers.onOpenFilter('hue-saturation') },
         { label: 'Adjustments: Color Balance...', onClick: () => handlers.onOpenFilter('color-balance') },
+        { label: 'Adjustments: Black & White (6-Channel)...', onClick: () => handlers.onOpenFilter('black-and-white') },
+        { label: 'Adjustments: Channel Mixer...', onClick: () => handlers.onOpenFilter('channel-mixer') },
+        { label: 'Adjustments: Selective Color...', onClick: () => handlers.onOpenFilter('selective-color') },
+        { label: 'Adjustments: Shadows / Highlights...', onClick: () => handlers.onOpenFilter('shadows-highlights') },
+        { label: 'Adjustments: Match Color...', onClick: handlers.onOpenMatchColor },
         { label: 'Adjustments: Threshold...', onClick: () => handlers.onOpenFilter('threshold') },
         { label: 'Adjustments: Posterize...', onClick: () => handlers.onOpenFilter('posterize') },
+        { label: 'Adjustments: Equalize Histogram', onClick: () => handlers.onQuickFilter('equalize') },
         { divider: true },
+        { label: 'Auto Tone', onClick: () => handlers.onQuickFilter('auto-tone') },
+        { label: 'Auto Color (Neutral Balance)', onClick: () => handlers.onQuickFilter('auto-color') },
         { label: 'Auto Contrast', onClick: () => handlers.onQuickFilter('auto-contrast') },
         { label: 'Desaturate (Grayscale)', onClick: () => handlers.onQuickFilter('grayscale') },
         { label: 'Invert Colors', shortcut: 'Ctrl+I', onClick: () => handlers.onQuickFilter('invert') },
         { label: 'Warm Sepia Tone', onClick: () => handlers.onQuickFilter('sepia') },
         { divider: true },
         { label: 'Crop to Selection', onClick: handlers.onCropToSelection },
+        { label: 'Trim Transparent Pixels', onClick: handlers.onTrimTransparent },
         { label: 'Image Size...', shortcut: 'Alt+Ctrl+I', onClick: handlers.onOpenImageSize },
         { label: 'Canvas Size...', shortcut: 'Alt+Ctrl+C', onClick: handlers.onOpenCanvasSize },
         { label: 'Flip Canvas Horizontal', onClick: () => handlers.onFlipCanvas('horizontal') },
         { label: 'Flip Canvas Vertical', onClick: () => handlers.onFlipCanvas('vertical') },
         { label: 'Rotate Canvas 90° CW', onClick: handlers.onRotateCanvas90 },
+        { label: 'Rotate Canvas 90° CCW', onClick: handlers.onRotateCanvasCCW },
+        { label: 'Rotate Canvas 180°', onClick: handlers.onRotateCanvas180 },
       ],
     },
     {
@@ -255,11 +337,14 @@ export const MenuBar: React.FC<MenuBarProps> = ({
         { label: 'New Type Layer', onClick: handlers.onAddTextLayer },
         { label: 'Add / Edit Layer Mask', onClick: handlers.onAddOrToggleMask },
         { label: 'Toggle Layer Alpha Lock', shortcut: '/', onClick: handlers.onToggleAlphaLock },
+        { label: 'Toggle Layer Position Lock', onClick: handlers.onTogglePositionLock },
         { label: 'Create / Release Clipping Mask', shortcut: 'Alt+Ctrl+G', onClick: handlers.onToggleClippingMask },
+        { label: 'Solo / Unsolo Active Layer', shortcut: 'Alt+Click Eye', onClick: handlers.onSoloActiveLayer },
         { divider: true },
         { label: 'Duplicate Layer', shortcut: 'Ctrl+J', onClick: handlers.onDuplicateLayer },
         { label: 'Rasterize Active Layer', onClick: handlers.onRasterizeLayer },
         { label: 'Delete Layer', onClick: handlers.onDeleteLayer },
+        { label: 'Delete All Hidden Layers', onClick: handlers.onDeleteHiddenLayers },
         { divider: true },
         { label: 'Merge Down', shortcut: 'Ctrl+E', onClick: handlers.onMergeDown },
         { label: 'Merge Visible Layers', shortcut: 'Shift+Alt+Ctrl+M', onClick: handlers.onMergeVisible },
@@ -282,6 +367,18 @@ export const MenuBar: React.FC<MenuBarProps> = ({
         { label: 'All', shortcut: 'Ctrl+A', onClick: handlers.onSelectAll },
         { label: 'Deselect', shortcut: 'Ctrl+D', onClick: handlers.onDeselect },
         { label: 'Inverse Selection', shortcut: 'Shift+Ctrl+I', onClick: handlers.onInvertSelection },
+        { divider: true },
+        { label: 'Modify: Expand / Contract / Feather / Border...', onClick: () => handlers.onOpenSelectModify?.('expand') },
+        { label: 'Grow Selection (Contiguous)', onClick: handlers.onSelectGrow },
+        { label: 'Select Similar Colors (Document-Wide)', onClick: handlers.onSelectSimilar },
+        { divider: true },
+        { label: 'Select Subject (Auto Cutout)', onClick: handlers.onSelectSubject },
+        { label: 'Remove Background (1-Click Mask)', onClick: handlers.onRemoveBackground },
+        { label: 'Select Active Layer Pixels', shortcut: 'Ctrl+Click Thumb', onClick: handlers.onSelectActiveLayerPixels },
+        { divider: true },
+        { label: 'Select & Mask / Refine Edge...', onClick: handlers.onOpenRefineEdge },
+        { label: 'Color Range...', onClick: handlers.onOpenColorRange },
+        { label: 'Create Layer Mask from Selection', onClick: handlers.onCreateMaskFromSelection },
       ],
     },
     {
@@ -295,6 +392,13 @@ export const MenuBar: React.FC<MenuBarProps> = ({
         { label: 'Blur: Motion Blur...', onClick: () => handlers.onOpenFilter('motion-blur') },
         { label: 'Blur: Radial Blur (Spin / Zoom)...', onClick: () => handlers.onOpenFilter('radial-blur') },
         { label: 'Blur: Surface Blur (Edge-Preserving)...', onClick: () => handlers.onOpenFilter('surface-blur') },
+        { divider: true },
+        { label: 'Distort: Spherize / Pinch...', onClick: () => handlers.onOpenFilter('spherize') },
+        { label: 'Distort: Twirl...', onClick: () => handlers.onOpenFilter('twirl') },
+        { label: 'Distort: Wave...', onClick: () => handlers.onOpenFilter('wave') },
+        { divider: true },
+        { label: 'Render: Clouds (FG / BG)', onClick: () => handlers.onQuickFilter('clouds') },
+        { label: 'Render: Difference Clouds', onClick: () => handlers.onQuickFilter('difference-clouds') },
         { divider: true },
         { label: 'Sharpen: Unsharp Mask...', onClick: () => handlers.onOpenFilter('sharpen') },
         { label: 'Other: High Pass (Frequency Sep)...', onClick: () => handlers.onOpenFilter('high-pass') },
@@ -320,12 +424,23 @@ export const MenuBar: React.FC<MenuBarProps> = ({
         { label: 'Fit on Screen', shortcut: 'Ctrl+0', onClick: handlers.onZoomFit },
         { label: '100% Actual Pixels', shortcut: 'Ctrl+1', onClick: handlers.onZoom100 },
         { divider: true },
-        { label: 'Rulers', shortcut: 'Ctrl+R', checked: showRulers, onClick: handlers.onToggleRulers },
+        { label: 'Rulers (Drag to pull Guides)', shortcut: 'Ctrl+R', checked: showRulers, onClick: handlers.onToggleRulers },
+        { label: 'New Guide Layout (Columns / Rows / Margins)...', onClick: handlers.onOpenNewGuideLayout },
+        { label: `Show Guides${guidesCount > 0 ? ` (${guidesCount})` : ''}`, shortcut: 'Ctrl+;', checked: showGuides, onClick: handlers.onToggleGuides },
+        { label: 'Lock Guides', shortcut: 'Alt+Ctrl+;', checked: lockGuides, onClick: handlers.onToggleLockGuides },
+        { label: 'Snap to Guides', shortcut: 'Shift+Ctrl+;', checked: snapToGuides, onClick: handlers.onToggleSnapToGuides },
+        { label: 'Clear All Guides', disabled: guidesCount === 0, onClick: handlers.onClearGuides },
         { label: 'Pixel Grid', shortcut: "Ctrl+'", checked: showGrid, onClick: handlers.onToggleGrid },
         { divider: true },
         { label: 'Flip View Horizontal (Non-Destructive)', shortcut: 'Shift+H', checked: viewFlipX, onClick: handlers.onToggleViewFlip },
         { label: 'Grayscale Value Check (Artist Proof)', shortcut: 'Shift+Y', checked: grayscaleProof, onClick: handlers.onToggleGrayscaleProof },
         { label: 'Reset Canvas View Rotation (0°)', onClick: handlers.onResetViewRotation },
+        { divider: true },
+        ...COMPOSITION_GUIDE_OPTIONS.map((g) => ({
+          label: `Guide: ${g.label}`,
+          checked: compositionGuide === g.id,
+          onClick: () => handlers.onChangeCompositionGuide?.(g.id),
+        })),
         { divider: true },
         ...CURSOR_STYLE_OPTIONS.map((opt) => ({
           label: `Cursor: ${opt.label}`,
@@ -339,6 +454,16 @@ export const MenuBar: React.FC<MenuBarProps> = ({
       label: t.menu.window,
       items: [
         { label: 'Command Palette (Quick Search)', shortcut: 'Ctrl+K', onClick: handlers.onOpenCommandPalette },
+        { label: isRecordingAction ? '● Actions (Recording...)' : 'Actions (Macro Recorder & Player)...', onClick: handlers.onOpenActionsModal },
+        { divider: true },
+        { label: 'Arrange: Float Active Document Window', onClick: handlers.onFloatActiveDocument },
+        { label: 'Arrange: Consolidate All Windows to Tabs', onClick: handlers.onConsolidateAllTabs },
+        { label: 'Arrange: Minimize Active Document', onClick: handlers.onMinimizeActiveDocument },
+        {
+          label: `Arrange: Restore All Minimized${minimizedTabCount > 0 ? ` (${minimizedTabCount})` : ''}`,
+          disabled: minimizedTabCount === 0,
+          onClick: handlers.onRestoreAllMinimized,
+        },
         { divider: true },
         { label: t.panels.navigator, onClick: () => handlers.onSwitchRightTab('navigator') },
         { label: t.panels.color, onClick: () => handlers.onSwitchRightTab('color') },
@@ -351,6 +476,8 @@ export const MenuBar: React.FC<MenuBarProps> = ({
         { label: t.panels.history, onClick: () => handlers.onSwitchRightTab('history') },
         { label: t.panels.collaborators, onClick: () => handlers.onSwitchRightTab('collab') },
         { divider: true },
+        { label: 'Floating Reference Window', checked: referenceWindowOpen, onClick: handlers.onToggleReferenceWindow },
+        { label: 'Time-Lapse Process Replay...', onClick: handlers.onOpenTimelapse },
         { label: 'Floating Contextual Taskbar', checked: workspaceLayout.showFloatingBar, onClick: handlers.onToggleFloatingBar },
         { label: 'Tool Options Bar', checked: workspaceLayout.showOptionsBar, onClick: handlers.onToggleOptionsBar },
         { label: 'Swap Toolbar & Panels Left↔Right', onClick: handlers.onSwapWorkspaceSides },

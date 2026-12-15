@@ -1,6 +1,7 @@
-import type { BlendMode, Layer, SerializedLayer, SerializedProject } from '../types/editor';
+import type { BlendMode, FreeTransformState, Layer, SerializedLayer, SerializedProject } from '../types/editor';
 import { createDefaultLayerEffects } from '../types/editor';
 import { applyAdjustmentToPixels } from './adjustments';
+import { applyBlendIfAlpha } from './proFilters';
 import { renderVectorShapeToContext } from './vector';
 
 const BLEND_TO_CANVAS: Record<BlendMode, GlobalCompositeOperation> = {
@@ -38,7 +39,7 @@ export function createOffscreenCanvas(width: number, height: number): HTMLCanvas
 
 export function cloneCanvas(src: HTMLCanvasElement): HTMLCanvasElement {
   const dst = createOffscreenCanvas(src.width, src.height);
-  const ctx = dst.getContext('2d', { willReadFrequently: true });
+  const ctx = dst.getContext('2d');
   if (ctx) ctx.drawImage(src, 0, 0);
   return dst;
 }
@@ -63,10 +64,26 @@ export function generateLayerThumbnail(layer: Layer, docWidth: number, docHeight
   }
 }
 
-export function drawSingleLayer(ctx: CanvasRenderingContext2D, layer: Layer): void {
+export function drawSingleLayer(
+  ctx: CanvasRenderingContext2D,
+  layer: Layer,
+  freeTransform?: FreeTransformState | null,
+): void {
   if (layer.type === 'group' || layer.type === 'adjustment') return;
 
   ctx.save();
+  if (freeTransform && freeTransform.layerId === layer.id) {
+    const srcW = layer.width || freeTransform.width;
+    const srcH = layer.height || freeTransform.height;
+    const cx = layer.x + srcW / 2;
+    const cy = layer.y + srcH / 2;
+    const targetCx = freeTransform.x + (freeTransform.width * freeTransform.scaleX) / 2;
+    const targetCy = freeTransform.y + (freeTransform.height * freeTransform.scaleY) / 2;
+    ctx.translate(targetCx, targetCy);
+    ctx.rotate(((freeTransform.rotationDeg || 0) * Math.PI) / 180);
+    ctx.scale(freeTransform.scaleX, freeTransform.scaleY);
+    ctx.translate(-cx, -cy);
+  }
   ctx.translate(layer.x, layer.y);
 
   // Layer effects: Drop Shadow & Outer Glow
@@ -104,6 +121,9 @@ export function drawSingleLayer(ctx: CanvasRenderingContext2D, layer: Layer): vo
           const ang = (i / steps) * Math.PI * 2;
           ctx.drawImage(tint, Math.cos(ang) * w, Math.sin(ang) * w);
         }
+        // Clear shadow before drawing inner fill so drop shadow isn't doubled over the stroke
+        ctx.shadowColor = 'rgba(0,0,0,0)';
+        ctx.shadowBlur = 0;
       }
     }
 
@@ -133,12 +153,17 @@ export function drawSingleLayer(ctx: CanvasRenderingContext2D, layer: Layer): vo
   } else if (layer.type === 'text' && layer.textData) {
     const td = layer.textData;
     ctx.font = `${td.fontStyle} ${td.fontWeight} ${td.fontSize}px "${td.fontFamily}", sans-serif`;
-    ctx.fillStyle = td.color;
+    if ('letterSpacing' in ctx) {
+      (ctx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = `${td.letterSpacing || 0}px`;
+    }
+    const overlayActive = Boolean(layer.effects?.colorOverlay?.enabled && (layer.effects.colorOverlay.opacity ?? 0) > 0);
+    ctx.fillStyle = overlayActive && layer.effects.colorOverlay ? layer.effects.colorOverlay.color : td.color;
     ctx.textAlign = td.align;
     ctx.textBaseline = 'top';
+    const lh = td.lineHeight || 1.25;
     const lines = td.content.split('\n');
     lines.forEach((line, idx) => {
-      const yPos = td.y + idx * td.fontSize * td.lineHeight;
+      const yPos = td.y + idx * td.fontSize * lh;
       if (layer.effects?.stroke?.enabled && layer.effects.stroke.width > 0) {
         ctx.strokeStyle = layer.effects.stroke.color;
         ctx.lineWidth = layer.effects.stroke.width * 2;
@@ -162,10 +187,21 @@ export interface ChannelVisibility {
 let _pooledMaskCanvas: HTMLCanvasElement | null = null;
 let _pooledClipCanvas: HTMLCanvasElement | null = null;
 let _pooledAdjCanvas: HTMLCanvasElement | null = null;
+let _pooledFxCanvas: HTMLCanvasElement | null = null;
 
-function getPooledCanvas(slot: 'mask' | 'clip' | 'adj', width: number, height: number): HTMLCanvasElement {
+function getPooledCanvas(
+  slot: 'mask' | 'clip' | 'adj' | 'fx',
+  width: number,
+  height: number,
+): HTMLCanvasElement {
   const existing =
-    slot === 'mask' ? _pooledMaskCanvas : slot === 'clip' ? _pooledClipCanvas : _pooledAdjCanvas;
+    slot === 'mask'
+      ? _pooledMaskCanvas
+      : slot === 'clip'
+        ? _pooledClipCanvas
+        : slot === 'fx'
+          ? _pooledFxCanvas
+          : _pooledAdjCanvas;
   if (existing) {
     if (existing.width !== width || existing.height !== height) {
       existing.width = width;
@@ -176,6 +212,7 @@ function getPooledCanvas(slot: 'mask' | 'clip' | 'adj', width: number, height: n
   const created = createOffscreenCanvas(width, height);
   if (slot === 'mask') _pooledMaskCanvas = created;
   else if (slot === 'clip') _pooledClipCanvas = created;
+  else if (slot === 'fx') _pooledFxCanvas = created;
   else _pooledAdjCanvas = created;
   return created;
 }
@@ -185,7 +222,7 @@ function getPooledCanvas(slot: 'mask' | 'clip' | 'adj', width: number, height: n
  */
 export function purgeCompositorPools(): number {
   let freedBytes = 0;
-  for (const c of [_pooledMaskCanvas, _pooledClipCanvas, _pooledAdjCanvas]) {
+  for (const c of [_pooledMaskCanvas, _pooledClipCanvas, _pooledAdjCanvas, _pooledFxCanvas]) {
     if (c) {
       freedBytes += c.width * c.height * 4;
       c.width = 0;
@@ -195,6 +232,7 @@ export function purgeCompositorPools(): number {
   _pooledMaskCanvas = null;
   _pooledClipCanvas = null;
   _pooledAdjCanvas = null;
+  _pooledFxCanvas = null;
   return freedBytes;
 }
 
@@ -258,13 +296,16 @@ export function compositeDocument(
   height: number,
   channels: ChannelVisibility = { r: true, g: true, b: true },
   dirtyRect?: DirtyRect,
+  freeTransform?: FreeTransformState | null,
+  hiddenLayerId?: string | null,
 ): void {
   const resized = destCanvas.width !== width || destCanvas.height !== height;
   if (resized) {
     destCanvas.width = width;
     destCanvas.height = height;
   }
-  const ctx = destCanvas.getContext('2d', { willReadFrequently: true });
+  // Keep GPU hardware acceleration active on the main display canvas (never force willReadFrequently!)
+  const ctx = destCanvas.getContext('2d');
   if (!ctx) return;
 
   const byId = new Map<string, Layer>();
@@ -289,6 +330,7 @@ export function compositeDocument(
   for (let i = layers.length - 1; i >= 0; i--) {
     const layer = layers[i];
     if (layer.type === 'group') continue;
+    if (hiddenLayerId && layer.id === hiddenLayerId) continue;
 
     const groupState = resolveEffectiveGroupState(layer, byId);
     if (!groupState.visible) continue;
@@ -361,14 +403,20 @@ export function compositeDocument(
     ctx.save();
     ctx.globalAlpha = effectiveAlpha;
     ctx.globalCompositeOperation = BLEND_TO_CANVAS[layer.blendMode] || 'source-over';
-    if ((layer.maskEnabled && layer.maskCanvas) || clipBase) {
+    const hasBlendIf = Boolean(layer.blendIf?.enabled);
+    if ((layer.maskEnabled && layer.maskCanvas) || clipBase || hasBlendIf) {
       const temp = getPooledCanvas('mask', width, height);
-      const tCtx = temp.getContext('2d');
+      const tCtx = temp.getContext('2d', hasBlendIf ? { willReadFrequently: true } : undefined);
       if (tCtx) {
         tCtx.save();
         tCtx.globalCompositeOperation = 'source-over';
         tCtx.clearRect(rx, ry, rw, rh);
-        drawSingleLayer(tCtx, layer);
+        drawSingleLayer(tCtx, layer, freeTransform);
+        if (hasBlendIf && layer.blendIf && rw > 0 && rh > 0) {
+          const bImg = tCtx.getImageData(rx, ry, rw, rh);
+          applyBlendIfAlpha(bImg.data, layer.blendIf);
+          tCtx.putImageData(bImg, rx, ry);
+        }
         if (layer.maskEnabled && layer.maskCanvas) {
           tCtx.globalCompositeOperation = 'destination-in';
           tCtx.drawImage(layer.maskCanvas, 0, 0, width, height);
@@ -380,7 +428,7 @@ export function compositeDocument(
             bCtx.save();
             bCtx.globalCompositeOperation = 'source-over';
             bCtx.clearRect(rx, ry, rw, rh);
-            drawSingleLayer(bCtx, clipBase);
+            drawSingleLayer(bCtx, clipBase, freeTransform);
             if (clipBase.maskEnabled && clipBase.maskCanvas) {
               bCtx.globalCompositeOperation = 'destination-in';
               bCtx.drawImage(clipBase.maskCanvas, 0, 0, width, height);
@@ -394,7 +442,7 @@ export function compositeDocument(
         ctx.drawImage(temp, rx, ry, rw, rh, rx, ry, rw, rh);
       }
     } else {
-      drawSingleLayer(ctx, layer);
+      drawSingleLayer(ctx, layer, freeTransform);
     }
     ctx.restore();
   }
@@ -421,6 +469,9 @@ export function serializeLayers(layers: Layer[]): SerializedLayer[] {
     type: l.type,
     visible: l.visible,
     locked: l.locked,
+    positionLocked: Boolean(l.positionLocked),
+    colorTag: l.colorTag || 'none',
+    blendIf: l.blendIf ? { ...l.blendIf } : undefined,
     alphaLock: Boolean(l.alphaLock),
     clippingMask: Boolean(l.clippingMask),
     parentId: l.parentId,
@@ -485,6 +536,9 @@ export async function deserializeLayers(
       type: s.type,
       visible: s.visible,
       locked: s.locked,
+      positionLocked: Boolean(s.positionLocked),
+      colorTag: s.colorTag || 'none',
+      blendIf: s.blendIf ? { ...s.blendIf } : undefined,
       alphaLock: Boolean(s.alphaLock),
       clippingMask: Boolean(s.clippingMask),
       parentId: s.parentId,

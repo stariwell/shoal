@@ -7,6 +7,8 @@
 export type PlaceScaleMode = 'fit' | 'fill' | 'original';
 export type DefaultDropBehavior = 'place-layer' | 'open-document';
 export type MobileHandedness = 'right' | 'left';
+export type GpuBackendPreference = 'auto' | 'webgpu' | 'webgl2' | 'canvas2d';
+export type MobilePerformanceMode = 'adaptive' | 'high' | 'battery';
 
 export interface PlacedLayerRect {
   x: number;
@@ -21,6 +23,8 @@ export interface StudioUserSettings {
   historyRamBudgetMb: number;
   mobileHandedness: MobileHandedness;
   mobileEdgeSliders: boolean;
+  gpuBackendPreference: GpuBackendPreference;
+  mobilePerformanceMode: MobilePerformanceMode;
 }
 
 export const DEFAULT_STUDIO_USER_SETTINGS: StudioUserSettings = {
@@ -29,6 +33,8 @@ export const DEFAULT_STUDIO_USER_SETTINGS: StudioUserSettings = {
   historyRamBudgetMb: 192,
   mobileHandedness: 'right',
   mobileEdgeSliders: true,
+  gpuBackendPreference: 'auto',
+  mobilePerformanceMode: 'adaptive',
 };
 
 export function sanitizeStudioUserSettings(raw: unknown): StudioUserSettings {
@@ -44,6 +50,16 @@ export function sanitizeStudioUserSettings(raw: unknown): StudioUserSettings {
       : DEFAULT_STUDIO_USER_SETTINGS.historyRamBudgetMb;
   const validHand: MobileHandedness = obj.mobileHandedness === 'left' ? 'left' : 'right';
   const validEdge = typeof obj.mobileEdgeSliders === 'boolean' ? obj.mobileEdgeSliders : true;
+  const validGpu: GpuBackendPreference =
+    obj.gpuBackendPreference === 'webgpu' ||
+    obj.gpuBackendPreference === 'webgl2' ||
+    obj.gpuBackendPreference === 'canvas2d'
+      ? obj.gpuBackendPreference
+      : 'auto';
+  const validPerf: MobilePerformanceMode =
+    obj.mobilePerformanceMode === 'high' || obj.mobilePerformanceMode === 'battery'
+      ? obj.mobilePerformanceMode
+      : 'adaptive';
 
   return {
     defaultDropBehavior: validDrop,
@@ -51,6 +67,8 @@ export function sanitizeStudioUserSettings(raw: unknown): StudioUserSettings {
     historyRamBudgetMb: validBudget,
     mobileHandedness: validHand,
     mobileEdgeSliders: validEdge,
+    gpuBackendPreference: validGpu,
+    mobilePerformanceMode: validPerf,
   };
 }
 

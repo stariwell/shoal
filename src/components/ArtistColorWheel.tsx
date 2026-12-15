@@ -49,7 +49,7 @@ export const ArtistColorWheel: React.FC<ArtistColorWheelProps> = ({
   onChangeMode,
   harmony: controlledHarmony,
   onChangeHarmony,
-  size = 180,
+  size = 224,
   compact = false,
   showModePills = true,
   showHarmonySwatches = true,
@@ -88,15 +88,18 @@ export const ArtistColorWheel: React.FC<ArtistColorWheelProps> = ({
     moved: boolean;
   } | null>(null);
 
-  // Wheel geometry metrics
+  // Wheel geometry metrics — maximized inner S/V triangle with sleek thin outer Hue ring
   const cx = size / 2;
   const cy = size / 2;
-  const outerR = size * 0.475;
-  const ringThickness = Math.max(13, Math.round(size * 0.115));
+  const outerR = size * 0.492;
+  const ringThickness =
+    mode === 'hsv-triangle'
+      ? Math.max(8, Math.round(size * 0.062))
+      : Math.max(10, Math.round(size * 0.082));
   const innerR = outerR - ringThickness;
-  const innerPad = Math.max(3, Math.round(size * 0.025));
+  const innerPad = mode === 'hsv-triangle' ? 1.5 : Math.max(2.5, Math.round(size * 0.018));
   const innerWorkR = innerR - innerPad;
-  const boxHalf = Math.floor((innerWorkR * Math.SQRT1_2) - 1);
+  const boxHalf = Math.floor(innerWorkR * Math.SQRT1_2 - 1);
   const boxLeft = cx - boxHalf;
   const boxTop = cy - boxHalf;
   const boxSize = boxHalf * 2;
@@ -396,17 +399,18 @@ export const ArtistColorWheel: React.FC<ArtistColorWheelProps> = ({
       ctx.stroke();
     }
 
+    const ringKnobR = Math.max(4.5, ringThickness * 0.48);
     ctx.beginPath();
-    ctx.arc(hX, hY, ringThickness * 0.44, 0, Math.PI * 2);
+    ctx.arc(hX, hY, ringKnobR, 0, Math.PI * 2);
     ctx.fillStyle = `rgb(${ringPure.r},${ringPure.g},${ringPure.b})`;
     ctx.fill();
     ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 1.8;
     ctx.stroke();
     ctx.beginPath();
-    ctx.arc(hX, hY, ringThickness * 0.44 + 1.2, 0, Math.PI * 2);
+    ctx.arc(hX, hY, ringKnobR + 1.1, 0, Math.PI * 2);
     ctx.strokeStyle = 'rgba(0,0,0,0.65)';
-    ctx.lineWidth = 1;
+    ctx.lineWidth = 0.9;
     ctx.stroke();
 
     ctx.restore();
@@ -498,7 +502,22 @@ export const ArtistColorWheel: React.FC<ArtistColorWheelProps> = ({
     let target: DragTarget = 'inner';
     if (mode === 'polar-disc') {
       target = 'disc';
-    } else if (dist >= innerR - 4) {
+    } else if (mode === 'hsv-triangle') {
+      // Prioritize triangle interior + vertex corners so thin ring never steals triangle corner clicks
+      const { hue: A, white: B, black: C } = triangleVerts;
+      const denom = (B.y - C.y) * (A.x - C.x) + (C.x - B.x) * (A.y - C.y);
+      const wA = denom !== 0 ? ((B.y - C.y) * (x - C.x) + (C.x - B.x) * (y - C.y)) / denom : -1;
+      const wB = denom !== 0 ? ((C.y - A.y) * (x - C.x) + (A.x - C.x) * (y - C.y)) / denom : -1;
+      const wC = 1 - wA - wB;
+      const insideTriangle = wA >= -0.02 && wB >= -0.02 && wC >= -0.02;
+      if (insideTriangle && dist < innerR + 1) {
+        target = 'inner';
+      } else if (dist >= innerR - 3) {
+        target = 'ring';
+      } else {
+        target = 'inner';
+      }
+    } else if (dist >= innerR - 3) {
       target = 'ring';
     } else {
       target = 'inner';

@@ -76,6 +76,8 @@ test('sanitizeStudioUserSettings enforces valid defaults and clamps RAM budget s
       historyRamBudgetMb: 512,
       mobileHandedness: 'left',
       mobileEdgeSliders: false,
+      gpuBackendPreference: 'auto',
+      mobilePerformanceMode: 'adaptive',
     },
   );
   assert.equal(sanitizeStudioUserSettings({ historyRamBudgetMb: 12 }).historyRamBudgetMb, 64);

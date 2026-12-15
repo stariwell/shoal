@@ -1517,6 +1517,7 @@ interface PreferencesModalProps {
   onPurgeMemory: () => void;
   onOpenShortcuts: () => void;
   onOpenCustomizeToolbar: () => void;
+  activeGpuBackend?: 'webgpu' | 'webgl2' | 'canvas2d';
   onClose: () => void;
 }
 
@@ -1648,6 +1649,7 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
   onPurgeMemory,
   onOpenShortcuts,
   onOpenCustomizeToolbar,
+  activeGpuBackend = 'canvas2d',
   onClose,
 }) => {
   const [activeTab, setActiveTab] = useState<PreferencesTabId>(initialTab);
@@ -2145,6 +2147,71 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
                   <p className="text-[10.5px] text-[var(--ps-text-muted)] leading-relaxed">
                     Unmodified layers share zero-copy canvas references across history snapshots. When memory reaches your budget, oldest snapshots are trimmed automatically while preserving recent steps.
                   </p>
+                </div>
+                {/* Hardware GPU Compositor & Mobile Performance Mode */}
+                <div className="p-3.5 rounded-md bg-[var(--ps-bg-app)] border border-[var(--ps-border)] space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <div className="font-semibold">Hardware GPU Acceleration</div>
+                      <div className="text-[10.5px] text-[var(--ps-text-muted)]">
+                        Active Renderer: <span className="font-mono-num uppercase text-[var(--ps-accent-bright)] font-semibold">{activeGpuBackend}</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                    {(
+                      [
+                        ['auto', 'Auto Hybrid', 'WebGPU → WebGL2 → 2D'],
+                        ['webgpu', 'WebGPU', 'Next-gen WGSL shaders'],
+                        ['webgl2', 'WebGL 2', 'Universal GPU shaders'],
+                        ['canvas2d', 'Canvas 2D', 'Software compatibility'],
+                      ] as const
+                    ).map(([id, label, desc]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        aria-pressed={studioSettings.gpuBackendPreference === id}
+                        onClick={() => onChangeStudioSettings({ gpuBackendPreference: id })}
+                        className={`p-2 rounded border text-left cursor-pointer ${
+                          studioSettings.gpuBackendPreference === id
+                            ? 'border-[var(--ps-accent-bright)] bg-[var(--ps-accent-soft)]'
+                            : 'border-[var(--ps-border-subtle)] bg-[var(--ps-bg-control)]'
+                        }`}
+                      >
+                        <div className="font-semibold text-[11px]">{label}</div>
+                        <div className="text-[9.5px] text-[var(--ps-text-muted)]">{desc}</div>
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="pt-2 border-t border-[var(--ps-border)] space-y-1.5">
+                    <div className="font-semibold">Mobile Brush &amp; Canvas Scaling</div>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {(
+                        [
+                          ['adaptive', 'Adaptive 60fps', 'Auto-tunes brush dabs for locked 60fps on phones'],
+                          ['high', 'Full Fidelity', 'Max bristles & impasto ridges (high-end devices)'],
+                          ['battery', 'Battery Saver', 'Lower power draw for long sketching sessions'],
+                        ] as const
+                      ).map(([id, label, desc]) => (
+                        <button
+                          key={id}
+                          type="button"
+                          aria-pressed={studioSettings.mobilePerformanceMode === id}
+                          onClick={() => onChangeStudioSettings({ mobilePerformanceMode: id })}
+                          className={`p-2 rounded border text-left cursor-pointer ${
+                            studioSettings.mobilePerformanceMode === id
+                              ? 'border-[var(--ps-accent-bright)] bg-[var(--ps-accent-soft)]'
+                              : 'border-[var(--ps-border-subtle)] bg-[var(--ps-bg-control)]'
+                          }`}
+                        >
+                          <div className="font-semibold text-[11px]">{label}</div>
+                          <div className="text-[9.5px] text-[var(--ps-text-muted)] leading-tight mt-0.5">{desc}</div>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 </div>
               </div>
             )}

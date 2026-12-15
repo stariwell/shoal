@@ -20,8 +20,10 @@ export type ToolId =
   | 'lasso'
   | 'lasso-poly'
   | 'magic-wand'
+  | 'quick-select'
   | 'crop'
   | 'eyedropper'
+  | 'measure'
   | 'healing'
   | 'brush'
   | 'pencil'
@@ -164,6 +166,12 @@ export interface BrushSettings {
   granulation?: number; // 0-100 (%) Rebelle watercolor pigment pooling in paper valleys
   velocitySize?: number; // -100..100 (%) Krita stroke speed-to-size tapering / flaring
   eraserMode?: boolean; // Krita instant preserve-tip eraser mode (erase with ANY brush!)
+  // Corel Painter & Rebelle 5 Dynamic Paint Physics
+  autoMixOnHold?: number; // 0-100 (%) Corel Hard-to-Mixer progressive morph during continuous hold/scrub
+  depletionRate?: number; // 0-100 (%) Rate at which fresh paint runs out across stroke travel
+  bristleStreaks?: number; // 0-100 (%) Independent multi-bristle pigment filament carry
+  smudgeStrength?: number; // 0-100 (%) Spatial pixel smear blending during wet strokes
+  waterDiffusion?: number; // 0-100 (%) Rebelle 5 wet-on-wet watercolor capillary bloom
 }
 
 export interface VectorAnchor {
@@ -226,6 +234,11 @@ export interface LayerEffects {
     color: string;
     width: number;
   };
+  colorOverlay?: {
+    enabled: boolean;
+    color: string;
+    opacity: number;
+  };
 }
 
 export type AdjustmentKind =
@@ -238,7 +251,8 @@ export type AdjustmentKind =
   | 'black-and-white'
   | 'invert'
   | 'posterize'
-  | 'threshold';
+  | 'threshold'
+  | 'gradient-map';
 
 export interface AdjustmentLayerData {
   kind: AdjustmentKind;
@@ -257,9 +271,26 @@ export interface AdjustmentLayerData {
   filterDensity?: number; // 0..100 (%)
   levels?: number; // 2..32 for posterize
   threshold?: number; // 0..255 for threshold
+  gradientShadow?: string; // hex shadow stop for gradient-map
+  gradientMidtone?: string; // hex midtone stop for gradient-map
+  gradientHighlight?: string; // hex highlight stop for gradient-map
 }
 
 export type LayerType = 'raster' | 'vector' | 'text' | 'adjustment' | 'group';
+
+export type LayerColorTag = 'none' | 'red' | 'orange' | 'yellow' | 'green' | 'blue' | 'violet' | 'gray';
+
+export interface LayerBlendIf {
+  enabled: boolean;
+  /** Luminance 0..255 below which pixels become fully transparent */
+  blackMin: number;
+  /** Luminance 0..255 feather end for dark knockout */
+  blackMax: number;
+  /** Luminance 0..255 feather start for bright knockout */
+  whiteMin: number;
+  /** Luminance 0..255 above which pixels become fully transparent */
+  whiteMax: number;
+}
 
 export interface Layer {
   id: string;
@@ -267,8 +298,11 @@ export interface Layer {
   type: LayerType;
   visible: boolean;
   locked: boolean;
+  positionLocked?: boolean;
   alphaLock?: boolean;
   clippingMask?: boolean;
+  colorTag?: LayerColorTag;
+  blendIf?: LayerBlendIf;
   parentId?: string;
   expanded?: boolean;
   opacity: number; // 0-100
@@ -290,12 +324,17 @@ export interface Layer {
 }
 
 export interface SelectionRegion {
-  type: 'rect' | 'ellipse' | 'lasso';
+  type: 'rect' | 'ellipse' | 'lasso' | 'mask';
   x: number;
   y: number;
   width: number;
   height: number;
   points?: Array<{ x: number; y: number }>;
+  /** Per-pixel alpha selection matte (0..255) matching doc dimensions for exact Magic Wand / Quick Select / Color Range */
+  mask?: Uint8Array;
+  maskWidth?: number;
+  maskHeight?: number;
+  featherPx?: number;
   inverted?: boolean;
 }
 
@@ -315,8 +354,11 @@ export interface SerializedLayer {
   type: LayerType;
   visible: boolean;
   locked: boolean;
+  positionLocked?: boolean;
   alphaLock?: boolean;
   clippingMask?: boolean;
+  colorTag?: LayerColorTag;
+  blendIf?: LayerBlendIf;
   parentId?: string;
   expanded?: boolean;
   opacity: number;
@@ -430,12 +472,33 @@ export type FilterDialogType =
   | 'offset'
   | 'emboss'
   | 'vignette'
+  | 'spherize'
+  | 'twirl'
+  | 'wave'
   | 'brightness-contrast'
   | 'hue-saturation'
   | 'levels'
   | 'color-balance'
+  | 'black-and-white'
+  | 'channel-mixer'
+  | 'selective-color'
+  | 'shadows-highlights'
   | 'threshold'
   | 'posterize';
+
+export interface StudioActionStep {
+  id: string;
+  label: string;
+  command: string;
+  payload?: Record<string, unknown>;
+}
+
+export interface StudioActionMacro {
+  id: string;
+  name: string;
+  steps: StudioActionStep[];
+  createdAt: string;
+}
 
 export function createDefaultLayerEffects(): LayerEffects {
   return {

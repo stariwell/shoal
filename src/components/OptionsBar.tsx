@@ -47,6 +47,8 @@ export interface TextToolOptions {
   fontWeight: '400' | '600' | '700';
   fontStyle: 'normal' | 'italic';
   align: 'left' | 'center' | 'right';
+  letterSpacing?: number;
+  lineHeight?: number;
 }
 
 interface OptionsBarProps {
@@ -101,15 +103,29 @@ interface OptionsBarProps {
   onChangeSpongeMode: (m: SpongeMode) => void;
   viewRotationDeg: number;
   onChangeViewRotation: (deg: number) => void;
+  quickSelectMode?: 'add' | 'subtract';
+  onChangeQuickSelectMode?: (m: 'add' | 'subtract') => void;
+  onOpenRefineEdge?: () => void;
+  clonePickMode?: boolean;
+  onToggleClonePickMode?: () => void;
+  fgColor?: string;
+  onChangeFgColor?: (color: string) => void;
+  isEditingText?: boolean;
+  onCommitTextEdit?: () => void;
+  onCancelTextEdit?: () => void;
 }
 
 const FONT_FAMILIES = [
   'Plus Jakarta Sans',
-  'Georgia',
+  'Inter',
   'Playfair Display',
+  'Georgia',
   'JetBrains Mono',
+  'Impact',
+  'Trebuchet MS',
   'Arial',
   'Times New Roman',
+  'Courier New',
 ];
 
 export const OptionsBar: React.FC<OptionsBarProps> = ({
@@ -164,6 +180,16 @@ export const OptionsBar: React.FC<OptionsBarProps> = ({
   onChangeSpongeMode,
   viewRotationDeg,
   onChangeViewRotation,
+  quickSelectMode = 'add',
+  onChangeQuickSelectMode,
+  onOpenRefineEdge,
+  clonePickMode = false,
+  onToggleClonePickMode,
+  fgColor = '#000000',
+  onChangeFgColor,
+  isEditingText = false,
+  onCommitTextEdit,
+  onCancelTextEdit,
 }) => {
   const t = getTranslations(locale);
   const isBrushLike =
@@ -491,9 +517,24 @@ export const OptionsBar: React.FC<OptionsBarProps> = ({
           )}
 
           {activeTool === 'clone' && (
-            <span className="text-[var(--ps-text-muted)] whitespace-nowrap shrink-0">
-              Alt+Click to sample source
-            </span>
+            <div className="flex items-center gap-1.5 pl-2 border-l border-[var(--ps-border-subtle)] whitespace-nowrap shrink-0">
+              {onToggleClonePickMode && (
+                <button
+                  type="button"
+                  onClick={onToggleClonePickMode}
+                  className={`px-2 py-0.5 rounded text-[10px] font-medium cursor-pointer ${
+                    clonePickMode
+                      ? 'bg-emerald-500 text-black font-semibold'
+                      : 'bg-[var(--ps-bg-control)] hover:bg-[var(--ps-bg-control-hover)] text-[var(--ps-text)]'
+                  }`}
+                >
+                  {clonePickMode ? 'Tap Canvas to Set Source…' : 'Pick Source'}
+                </button>
+              )}
+              <span className="text-[var(--ps-text-muted)] text-[10px]">
+                or Alt+Click
+              </span>
+            </div>
           )}
         </>
       )}
@@ -642,10 +683,11 @@ export const OptionsBar: React.FC<OptionsBarProps> = ({
             aria-label="Font family"
             value={textOpts.fontFamily}
             onChange={(e) => onChangeTextOpts({ fontFamily: e.target.value })}
-            className="bg-[var(--ps-bg-control)] border border-[var(--ps-border-subtle)] rounded px-2 py-0.5 text-[11px]"
+            className="bg-[var(--ps-bg-control)] border border-[var(--ps-border-subtle)] rounded px-1.5 py-0.5 text-[11px] max-w-[140px]"
+            style={{ fontFamily: `"${textOpts.fontFamily}", sans-serif` }}
           >
             {FONT_FAMILIES.map((f) => (
-              <option key={f} value={f}>
+              <option key={f} value={f} style={{ fontFamily: `"${f}", sans-serif` }}>
                 {f}
               </option>
             ))}
@@ -657,10 +699,10 @@ export const OptionsBar: React.FC<OptionsBarProps> = ({
               type="number"
               aria-label="Font size"
               min={8}
-              max={240}
+              max={300}
               value={textOpts.fontSize}
-              onChange={(e) => onChangeTextOpts({ fontSize: Math.max(8, Number(e.target.value)) })}
-              className="w-14 px-1.5 py-0.5 rounded bg-[var(--ps-bg-control)] border border-[var(--ps-border-subtle)] font-mono-num"
+              onChange={(e) => onChangeTextOpts({ fontSize: Math.max(8, Math.min(300, Number(e.target.value) || 8)) })}
+              className="w-12 px-1 py-0.5 rounded bg-[var(--ps-bg-control)] border border-[var(--ps-border-subtle)] font-mono-num"
             />
             <span>pt</span>
           </label>
@@ -680,14 +722,14 @@ export const OptionsBar: React.FC<OptionsBarProps> = ({
             type="button"
             onClick={() => onChangeTextOpts({ fontStyle: textOpts.fontStyle === 'italic' ? 'normal' : 'italic' })}
             aria-label="Toggle italic"
-            className={`px-2 py-0.5 rounded italic cursor-pointer ${
+            className={`px-1.5 py-0.5 rounded italic cursor-pointer ${
               textOpts.fontStyle === 'italic' ? 'bg-[var(--ps-accent)] text-white' : 'bg-[var(--ps-bg-control)]'
             }`}
           >
             I
           </button>
 
-          <div className="flex items-center gap-0.5">
+          <div className="flex items-center gap-0.5 shrink-0">
             {(['left', 'center', 'right'] as const).map((al) => (
               <button
                 key={al}
@@ -698,16 +740,114 @@ export const OptionsBar: React.FC<OptionsBarProps> = ({
                   textOpts.align === al ? 'bg-[var(--ps-accent)] text-white' : 'bg-[var(--ps-bg-control)]'
                 }`}
               >
-                {al === 'left' ? <AlignLeft className="w-3.5 h-3.5" /> : al === 'center' ? <AlignCenter className="w-3.5 h-3.5" /> : <AlignRight className="w-3.5 h-3.5" />}
+                {al === 'left' ? <AlignLeft className="w-3 h-3" /> : al === 'center' ? <AlignCenter className="w-3 h-3" /> : <AlignRight className="w-3 h-3" />}
               </button>
             ))}
           </div>
-          <span className="text-[var(--ps-text-muted)] whitespace-nowrap shrink-0">Click canvas to place text</span>
+
+          <label className="hidden lg:flex items-center gap-1 whitespace-nowrap shrink-0" title="Letter spacing (Tracking)">
+            <span className="text-[var(--ps-text-muted)]">Track</span>
+            <input
+              type="number"
+              aria-label="Letter spacing"
+              min={-10}
+              max={60}
+              value={textOpts.letterSpacing ?? 0}
+              onChange={(e) => onChangeTextOpts({ letterSpacing: Math.max(-10, Math.min(60, Number(e.target.value) || 0)) })}
+              className="w-11 px-1 py-0.5 rounded bg-[var(--ps-bg-control)] border border-[var(--ps-border-subtle)] font-mono-num"
+            />
+          </label>
+
+          <label className="hidden xl:flex items-center gap-1 whitespace-nowrap shrink-0" title="Line height (Leading)">
+            <span className="text-[var(--ps-text-muted)]">Lead</span>
+            <input
+              type="number"
+              aria-label="Line height"
+              min={0.8}
+              max={3}
+              step={0.05}
+              value={textOpts.lineHeight ?? 1.25}
+              onChange={(e) => onChangeTextOpts({ lineHeight: Math.max(0.8, Math.min(3, Number(e.target.value) || 1.25)) })}
+              className="w-12 px-1 py-0.5 rounded bg-[var(--ps-bg-control)] border border-[var(--ps-border-subtle)] font-mono-num"
+            />
+          </label>
+
+          {onChangeFgColor && (
+            <label className="flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer" title="Text color">
+              <input
+                type="color"
+                aria-label="Text color"
+                value={fgColor}
+                onChange={(e) => onChangeFgColor(e.target.value)}
+                className="w-5 h-5 rounded border border-[var(--ps-border-subtle)] bg-transparent cursor-pointer"
+              />
+            </label>
+          )}
+
+          {isEditingText && onCommitTextEdit && onCancelTextEdit ? (
+            <div className="flex items-center gap-1 ml-auto shrink-0">
+              <button
+                type="button"
+                onClick={onCommitTextEdit}
+                className="flex items-center gap-1 px-2 py-0.5 rounded bg-[#1473e6] hover:bg-[#2680eb] text-white font-medium cursor-pointer"
+              >
+                <Check className="w-3 h-3" /> Commit (Ctrl+Enter)
+              </button>
+              <button
+                type="button"
+                onClick={onCancelTextEdit}
+                className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-[var(--ps-bg-control)] hover:bg-[var(--ps-bg-control-hover)] cursor-pointer"
+              >
+                <X className="w-3 h-3" /> Cancel (Esc)
+              </button>
+            </div>
+          ) : (
+            <span className="text-[var(--ps-text-muted)] whitespace-nowrap shrink-0">
+              Click page to type directly · Click existing text to edit
+            </span>
+          )}
         </>
       )}
 
-      {(activeTool === 'bucket' || activeTool === 'magic-wand') && (
-        <div className="flex items-center gap-3 whitespace-nowrap shrink-0">
+      {(activeTool === 'bucket' || activeTool === 'magic-wand' || activeTool === 'quick-select') && (
+        <div className="flex items-center gap-2.5 whitespace-nowrap shrink-0">
+          {activeTool === 'quick-select' && onChangeQuickSelectMode && (
+            <div className="flex items-center rounded bg-[var(--ps-bg-control)] p-0.5 border border-[var(--ps-border-subtle)]">
+              <button
+                type="button"
+                onClick={() => onChangeQuickSelectMode('add')}
+                className={`px-2 py-0.5 rounded text-[10px] font-medium cursor-pointer ${
+                  quickSelectMode === 'add' ? 'bg-[var(--ps-accent)] text-white' : 'text-[var(--ps-text-muted)]'
+                }`}
+              >
+                + Add
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeQuickSelectMode('subtract')}
+                className={`px-2 py-0.5 rounded text-[10px] font-medium cursor-pointer ${
+                  quickSelectMode === 'subtract' ? 'bg-rose-600 text-white' : 'text-[var(--ps-text-muted)]'
+                }`}
+              >
+                − Subtract
+              </button>
+            </div>
+          )}
+          {activeTool === 'quick-select' && (
+            <label className="flex items-center gap-1">
+              <span className="text-[var(--ps-text-muted)]">Size</span>
+              <input
+                type="range"
+                aria-label="Quick select brush size"
+                min={8}
+                max={160}
+                value={brush.size}
+                onChange={(e) => onChangeBrush({ size: Number(e.target.value) })}
+                className="w-14 ps-slider"
+              />
+              <span className="font-mono-num w-7 text-right">{brush.size}px</span>
+            </label>
+          )}
           <label className="flex items-center gap-1.5">
             <span className="text-[var(--ps-text-muted)]">Tolerance</span>
             <input
@@ -717,14 +857,23 @@ export const OptionsBar: React.FC<OptionsBarProps> = ({
               max={160}
               value={tolerance}
               onChange={(e) => onChangeTolerance(Number(e.target.value))}
-              className="w-24 ps-slider"
+              className="w-20 ps-slider"
             />
-            <span className="font-mono-num w-8">{tolerance}</span>
+            <span className="font-mono-num w-7">{tolerance}</span>
           </label>
           <label className="flex items-center gap-1 cursor-pointer">
             <input type="checkbox" checked={sampleAllLayers} onChange={onToggleSampleAllLayers} />
             <span>Sample All Layers</span>
           </label>
+          {(activeTool === 'magic-wand' || activeTool === 'quick-select') && onOpenRefineEdge && (
+            <button
+              type="button"
+              onClick={onOpenRefineEdge}
+              className="px-2 py-0.5 rounded bg-[var(--ps-bg-control)] hover:bg-[var(--ps-accent)] hover:text-white text-[10.5px] font-medium cursor-pointer"
+            >
+              Refine Edge…
+            </button>
+          )}
         </div>
       )}
 
@@ -822,6 +971,12 @@ export const OptionsBar: React.FC<OptionsBarProps> = ({
         </span>
       )}
 
+      {activeTool === 'measure' && (
+        <span className="flex items-center gap-1.5 text-[var(--ps-text-muted)] whitespace-nowrap shrink-0">
+          Drag between two points to measure px distance &amp; angle · Click Straighten Layer on canvas HUD to level horizon
+        </span>
+      )}
+
       {/* Tracing Reference Overlay Quick Bar (visible whenever a reference image is loaded) */}
       {tracingRef.dataUrl && (
         <div className="flex items-center gap-1.5 pl-2 border-l border-[var(--ps-border-subtle)] whitespace-nowrap shrink-0">
@@ -855,13 +1010,24 @@ export const OptionsBar: React.FC<OptionsBarProps> = ({
       )}
 
       {hasSelection && (
-        <button
-          type="button"
-          onClick={onDeselect}
-          className="ml-auto px-2 py-0.5 rounded bg-[var(--ps-bg-control)] hover:bg-[var(--ps-bg-control-hover)] text-[var(--ps-text)] whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          Deselect (Ctrl+D)
-        </button>
+        <div className="ml-auto flex items-center gap-1 shrink-0">
+          {onOpenRefineEdge && (
+            <button
+              type="button"
+              onClick={onOpenRefineEdge}
+              className="px-2 py-0.5 rounded bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-white font-medium whitespace-nowrap cursor-pointer"
+            >
+              Refine / Mask
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onDeselect}
+            className="px-2 py-0.5 rounded bg-[var(--ps-bg-control)] hover:bg-[var(--ps-bg-control-hover)] text-[var(--ps-text)] whitespace-nowrap cursor-pointer"
+          >
+            Deselect (Ctrl+D)
+          </button>
+        </div>
       )}
     </div>
   );

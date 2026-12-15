@@ -44,6 +44,8 @@ import type {
   CollaboratorPresence,
   HistorySnapshot,
   Layer,
+  LayerColorTag,
+  LayerType,
   LocaleCode,
 } from '../types/editor';
 import { ADJUSTMENT_LABELS, ALL_ADJUSTMENT_KINDS } from '../engine/adjustments';
@@ -75,6 +77,7 @@ import { getTranslations } from '../i18n/translations';
 import type { ColorWheelMode } from '../engine/colorWheel';
 import { ArtistColorWheel } from './ArtistColorWheel';
 import { NavigatorPanel } from './NavigatorPanel';
+import { GRADIENT_MAP_PRESETS } from '../engine/studioProFeatures';
 
 const BLEND_MODES: Array<{ value: BlendMode; label: string }> = [
   { value: 'normal', label: 'Normal' },
@@ -94,6 +97,17 @@ const BLEND_MODES: Array<{ value: BlendMode; label: string }> = [
   { value: 'color', label: 'Color' },
   { value: 'luminosity', label: 'Luminosity' },
 ];
+
+const LAYER_TAG_HEX: Record<LayerColorTag, string> = {
+  none: 'transparent',
+  red: '#ef4444',
+  orange: '#f97316',
+  yellow: '#eab308',
+  green: '#22c55e',
+  blue: '#38bdf8',
+  violet: '#a855f7',
+  gray: '#94a3b8',
+};
 
 interface RightPanelsProps {
   locale: LocaleCode;
@@ -134,6 +148,8 @@ interface RightPanelsProps {
   onPlaceFileAsLayer?: () => void;
   onAddVectorLayer: () => void;
   onAddTextLayer: () => void;
+  onEditTextLayerOnCanvas?: (layerId: string) => void;
+  onSelectLayerPixels?: (layerId: string) => void;
   onAddAdjustmentLayer?: (kind: AdjustmentKind) => void;
   onAddLayerGroup?: () => void;
   onDuplicateLayer: () => void;
@@ -174,6 +190,8 @@ interface RightPanelsProps {
   chatMessages: CollabChatMessage[];
   onSendChat: (text: string) => void;
   onOpenCollabModal: () => void;
+  onSoloLayer?: (layerId: string) => void;
+  onOpenActionsModal?: () => void;
 }
 
 export const RightPanels: React.FC<RightPanelsProps> = ({
@@ -215,6 +233,8 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
   onPlaceFileAsLayer,
   onAddVectorLayer,
   onAddTextLayer,
+  onEditTextLayerOnCanvas,
+  onSelectLayerPixels,
   onAddAdjustmentLayer,
   onAddLayerGroup,
   onDuplicateLayer,
@@ -255,9 +275,12 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
   chatMessages,
   onSendChat,
   onOpenCollabModal,
+  onSoloLayer,
+  onOpenActionsModal,
 }) => {
   const t = getTranslations(locale);
   const [layerFilter, setLayerFilter] = useState('');
+  const [layerTypeFilter, setLayerTypeFilter] = useState<'all' | LayerType>('all');
   const [chatInput, setChatInput] = useState('');
   const [copiedCode, setCopiedCode] = useState(false);
   const [harmonyMode, setHarmonyMode] = useState<'analogous' | 'complementary' | 'triadic' | 'valueRamp'>('analogous');
@@ -335,6 +358,7 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
 
   const filteredLayers = layers.filter((l) => {
     if (l.parentId && collapsedGroups.has(l.parentId)) return false;
+    if (layerTypeFilter !== 'all' && l.type !== layerTypeFilter) return false;
     return layerFilter.trim() ? l.name.toLowerCase().includes(layerFilter.trim().toLowerCase()) : true;
   });
 
@@ -568,7 +592,7 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
                 onChange={onChangeFgColor}
                 mode={colorWheelMode}
                 onChangeMode={(m) => onChangeColorWheelMode?.(m)}
-                size={156}
+                size={Math.max(208, Math.min(268, (workspaceLayout.inspectorWidth || 244) - 24))}
                 showModePills
                 showHarmonySwatches
               />
@@ -1128,6 +1152,60 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
                       <span className="w-8 text-right font-mono-num">{activeLayer.adjustment.threshold ?? 128}</span>
                     </label>
                   )}
+                  {activeLayer.adjustment.kind === 'gradient-map' && (
+                    <div className="space-y-2">
+                      <div className="grid grid-cols-3 gap-1.5 text-[10px]">
+                        {(
+                          [
+                            ['Shadow', 'gradientShadow', '#0b1e2d'],
+                            ['Midtone', 'gradientMidtone', '#2c7a7b'],
+                            ['Highlight', 'gradientHighlight', '#ffcf7d'],
+                          ] as const
+                        ).map(([lbl, key, fallback]) => (
+                          <label key={key} className="flex flex-col items-center gap-1 p-1 rounded bg-[var(--ps-bg-control)]">
+                            <span className="text-[9px] text-[var(--ps-text-muted)]">{lbl}</span>
+                            <input
+                              type="color"
+                              value={activeLayer.adjustment![key] || fallback}
+                              onChange={(e) =>
+                                onUpdateLayer(activeLayer.id, {
+                                  adjustment: { ...activeLayer.adjustment!, [key]: e.target.value },
+                                })
+                              }
+                              className="w-7 h-5 rounded bg-transparent cursor-pointer"
+                            />
+                          </label>
+                        ))}
+                      </div>
+                      <div className="grid grid-cols-2 gap-1">
+                        {GRADIENT_MAP_PRESETS.map((preset) => (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            onClick={() =>
+                              onUpdateLayer(activeLayer.id, {
+                                adjustment: {
+                                  ...activeLayer.adjustment!,
+                                  gradientShadow: preset.shadow,
+                                  gradientMidtone: preset.midtone,
+                                  gradientHighlight: preset.highlight,
+                                },
+                              })
+                            }
+                            className="p-1 rounded bg-[var(--ps-bg-control)] hover:bg-[var(--ps-bg-control-hover)] text-left cursor-pointer"
+                          >
+                            <div
+                              className="h-2.5 rounded-sm mb-0.5"
+                              style={{
+                                background: `linear-gradient(90deg, ${preset.shadow}, ${preset.midtone}, ${preset.highlight})`,
+                              }}
+                            />
+                            <div className="text-[9.5px] truncate">{preset.name}</div>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                   {activeLayer.adjustment.kind === 'invert' && (
                     <p className="text-[10px] text-[var(--ps-text-muted)]">
                       Non-destructively inverts all layers below. Adjust layer Opacity or Clip Mask to refine.
@@ -1138,35 +1216,114 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
 
               {activeLayer.type === 'text' && activeLayer.textData && (
                 <div className="space-y-1.5 pt-1 border-t border-[var(--ps-border-subtle)]">
-                  <label className="block">
-                    <span className="text-[10px] text-[var(--ps-text-muted)]">Type Content</span>
-                    <textarea
-                      rows={2}
-                      value={activeLayer.textData.content}
-                      onChange={(e) =>
-                        onUpdateLayer(activeLayer.id, {
-                          textData: { ...activeLayer.textData!, content: e.target.value },
-                        })
-                      }
-                      className="mt-1 w-full px-2 py-1 bg-[var(--ps-bg-control)] border border-[var(--ps-border-subtle)] rounded text-[11px] resize-none"
-                    />
-                  </label>
-                  <div className="flex items-center justify-between gap-2">
-                    <label className="flex items-center gap-1">
-                      <span className="text-[var(--ps-text-muted)]">Size</span>
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-[10px] font-semibold text-[var(--ps-text-muted)]">Typography</span>
+                    {onEditTextLayerOnCanvas && (
+                      <button
+                        type="button"
+                        onClick={() => onEditTextLayerOnCanvas(activeLayer.id)}
+                        className="px-2 py-0.5 rounded bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-white text-[10px] font-medium cursor-pointer"
+                      >
+                        Edit on Page
+                      </button>
+                    )}
+                  </div>
+                  <select
+                    aria-label="Text layer font family"
+                    value={activeLayer.textData.fontFamily}
+                    onChange={(e) =>
+                      onUpdateLayer(activeLayer.id, {
+                        textData: { ...activeLayer.textData!, fontFamily: e.target.value },
+                      })
+                    }
+                    className="w-full px-1.5 py-1 bg-[var(--ps-bg-control)] border border-[var(--ps-border-subtle)] rounded text-[11px]"
+                    style={{ fontFamily: `"${activeLayer.textData.fontFamily}", sans-serif` }}
+                  >
+                    {[
+                      'Plus Jakarta Sans',
+                      'Inter',
+                      'Playfair Display',
+                      'Georgia',
+                      'JetBrains Mono',
+                      'Impact',
+                      'Trebuchet MS',
+                      'Arial',
+                      'Times New Roman',
+                      'Courier New',
+                    ].map((f) => (
+                      <option key={f} value={f} style={{ fontFamily: `"${f}", sans-serif` }}>
+                        {f}
+                      </option>
+                    ))}
+                  </select>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <label className="flex items-center justify-between gap-1">
+                      <span className="text-[10px] text-[var(--ps-text-muted)]">Size</span>
                       <input
                         type="number"
                         min={8}
-                        max={240}
+                        max={300}
                         value={activeLayer.textData.fontSize}
                         onChange={(e) =>
                           onUpdateLayer(activeLayer.id, {
-                            textData: { ...activeLayer.textData!, fontSize: Math.max(8, Number(e.target.value)) },
+                            textData: { ...activeLayer.textData!, fontSize: Math.max(8, Number(e.target.value) || 8) },
                           })
                         }
-                        className="w-14 px-1.5 py-0.5 bg-[var(--ps-bg-control)] rounded font-mono-num"
+                        className="w-14 px-1 py-0.5 bg-[var(--ps-bg-control)] rounded font-mono-num text-[11px]"
                       />
                     </label>
+                    <label className="flex items-center justify-between gap-1">
+                      <span className="text-[10px] text-[var(--ps-text-muted)]">Track</span>
+                      <input
+                        type="number"
+                        min={-10}
+                        max={60}
+                        value={activeLayer.textData.letterSpacing ?? 0}
+                        onChange={(e) =>
+                          onUpdateLayer(activeLayer.id, {
+                            textData: { ...activeLayer.textData!, letterSpacing: Number(e.target.value) || 0 },
+                          })
+                        }
+                        className="w-14 px-1 py-0.5 bg-[var(--ps-bg-control)] rounded font-mono-num text-[11px]"
+                      />
+                    </label>
+                  </div>
+                  <div className="flex items-center justify-between gap-1.5">
+                    <select
+                      aria-label="Text layer weight"
+                      value={activeLayer.textData.fontWeight}
+                      onChange={(e) =>
+                        onUpdateLayer(activeLayer.id, {
+                          textData: {
+                            ...activeLayer.textData!,
+                            fontWeight: e.target.value as '400' | '600' | '700',
+                          },
+                        })
+                      }
+                      className="flex-1 px-1 py-0.5 bg-[var(--ps-bg-control)] rounded text-[10.5px]"
+                    >
+                      <option value="400">Regular</option>
+                      <option value="600">SemiBold</option>
+                      <option value="700">Bold</option>
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateLayer(activeLayer.id, {
+                          textData: {
+                            ...activeLayer.textData!,
+                            fontStyle: activeLayer.textData!.fontStyle === 'italic' ? 'normal' : 'italic',
+                          },
+                        })
+                      }
+                      className={`px-2 py-0.5 rounded italic text-[11px] cursor-pointer ${
+                        activeLayer.textData.fontStyle === 'italic'
+                          ? 'bg-[var(--ps-accent)] text-white'
+                          : 'bg-[var(--ps-bg-control)]'
+                      }`}
+                    >
+                      I
+                    </button>
                     <input
                       type="color"
                       aria-label="Text layer color"
@@ -1265,25 +1422,182 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
                         })
                       }
                     />
-                    <span>Text Stroke</span>
+                    <span>Layer Stroke</span>
                   </span>
-                  <input
-                    type="number"
-                    aria-label="Effect stroke width"
-                    min={1}
-                    max={20}
-                    value={activeLayer.effects.stroke.width}
-                    onChange={(e) =>
-                      onUpdateLayer(activeLayer.id, {
-                        effects: {
-                          ...activeLayer.effects,
-                          stroke: { ...activeLayer.effects.stroke, width: Math.max(1, Number(e.target.value)), enabled: true },
-                        },
-                      })
-                    }
-                    className="w-12 px-1 py-0.5 bg-[var(--ps-bg-control)] rounded font-mono-num text-right"
-                  />
+                  <div className="flex items-center gap-1">
+                    <input
+                      type="color"
+                      aria-label="Effect stroke color"
+                      value={activeLayer.effects.stroke.color}
+                      onChange={(e) =>
+                        onUpdateLayer(activeLayer.id, {
+                          effects: {
+                            ...activeLayer.effects,
+                            stroke: { ...activeLayer.effects.stroke, color: e.target.value, enabled: true },
+                          },
+                        })
+                      }
+                      className="w-5 h-5 rounded bg-transparent cursor-pointer"
+                    />
+                    <input
+                      type="number"
+                      aria-label="Effect stroke width"
+                      min={1}
+                      max={24}
+                      value={activeLayer.effects.stroke.width}
+                      onChange={(e) =>
+                        onUpdateLayer(activeLayer.id, {
+                          effects: {
+                            ...activeLayer.effects,
+                            stroke: { ...activeLayer.effects.stroke, width: Math.max(1, Number(e.target.value)), enabled: true },
+                          },
+                        })
+                      }
+                      className="w-11 px-1 py-0.5 bg-[var(--ps-bg-control)] rounded font-mono-num text-right"
+                    />
+                  </div>
                 </label>
+
+                <label className="flex items-center justify-between cursor-pointer">
+                  <span className="flex items-center gap-1.5">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(activeLayer.effects.colorOverlay?.enabled)}
+                      onChange={(e) =>
+                        onUpdateLayer(activeLayer.id, {
+                          effects: {
+                            ...activeLayer.effects,
+                            colorOverlay: {
+                              color: activeLayer.effects.colorOverlay?.color || '#38bdf8',
+                              opacity: activeLayer.effects.colorOverlay?.opacity ?? 60,
+                              enabled: e.target.checked,
+                            },
+                          },
+                        })
+                      }
+                    />
+                    <span>Color Overlay</span>
+                  </span>
+                  <div className="flex items-center gap-1">
+                    <input
+                      type="color"
+                      aria-label="Color overlay hue"
+                      value={activeLayer.effects.colorOverlay?.color || '#38bdf8'}
+                      onChange={(e) =>
+                        onUpdateLayer(activeLayer.id, {
+                          effects: {
+                            ...activeLayer.effects,
+                            colorOverlay: {
+                              color: e.target.value,
+                              opacity: activeLayer.effects.colorOverlay?.opacity ?? 60,
+                              enabled: true,
+                            },
+                          },
+                        })
+                      }
+                      className="w-5 h-5 rounded bg-transparent cursor-pointer"
+                    />
+                    <input
+                      type="range"
+                      aria-label="Color overlay opacity"
+                      min={5}
+                      max={100}
+                      value={activeLayer.effects.colorOverlay?.opacity ?? 60}
+                      onChange={(e) =>
+                        onUpdateLayer(activeLayer.id, {
+                          effects: {
+                            ...activeLayer.effects,
+                            colorOverlay: {
+                              color: activeLayer.effects.colorOverlay?.color || '#38bdf8',
+                              opacity: Number(e.target.value),
+                              enabled: true,
+                            },
+                          },
+                        })
+                      }
+                      className="w-14 ps-slider"
+                    />
+                  </div>
+                </label>
+              </div>
+
+              {/* Layer Blend If (Luminance Knockout) */}
+              <div className="pt-1.5 border-t border-[var(--ps-border-subtle)] space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <label className="flex items-center gap-1.5 text-[10px] font-semibold text-[var(--ps-text-muted)] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(activeLayer.blendIf?.enabled)}
+                      onChange={(e) =>
+                        onUpdateLayer(activeLayer.id, {
+                          blendIf: {
+                            enabled: e.target.checked,
+                            blackMin: activeLayer.blendIf?.blackMin ?? 0,
+                            blackMax: activeLayer.blendIf?.blackMax ?? 24,
+                            whiteMin: activeLayer.blendIf?.whiteMin ?? 230,
+                            whiteMax: activeLayer.blendIf?.whiteMax ?? 255,
+                          },
+                        })
+                      }
+                    />
+                    <span>Blend If (Luma Knockout)</span>
+                  </label>
+                  {onOpenActionsModal && (
+                    <button
+                      type="button"
+                      onClick={onOpenActionsModal}
+                      className="px-1.5 py-0.5 rounded bg-[var(--ps-bg-control)] hover:bg-[var(--ps-accent)] hover:text-white text-[9.5px] cursor-pointer"
+                    >
+                      Actions…
+                    </button>
+                  )}
+                </div>
+                {activeLayer.blendIf?.enabled && (
+                  <div className="space-y-1 pl-1">
+                    <label className="flex items-center gap-2 text-[10px]">
+                      <span className="w-16 text-[var(--ps-text-muted)]">Knock Dark</span>
+                      <input
+                        type="range"
+                        min={0}
+                        max={220}
+                        value={activeLayer.blendIf.blackMin}
+                        onChange={(e) => {
+                          const v = Number(e.target.value);
+                          onUpdateLayer(activeLayer.id, {
+                            blendIf: {
+                              ...activeLayer.blendIf!,
+                              blackMin: v,
+                              blackMax: Math.max(v, Math.min(255, v + 28)),
+                            },
+                          });
+                        }}
+                        className="flex-1 ps-slider"
+                      />
+                      <span className="w-7 text-right font-mono-num">{activeLayer.blendIf.blackMin}</span>
+                    </label>
+                    <label className="flex items-center gap-2 text-[10px]">
+                      <span className="w-16 text-[var(--ps-text-muted)]">Knock Light</span>
+                      <input
+                        type="range"
+                        min={35}
+                        max={255}
+                        value={activeLayer.blendIf.whiteMax}
+                        onChange={(e) => {
+                          const v = Number(e.target.value);
+                          onUpdateLayer(activeLayer.id, {
+                            blendIf: {
+                              ...activeLayer.blendIf!,
+                              whiteMax: v,
+                              whiteMin: Math.min(v, Math.max(0, v - 28)),
+                            },
+                          });
+                        }}
+                        className="flex-1 ps-slider"
+                      />
+                      <span className="w-7 text-right font-mono-num">{activeLayer.blendIf.whiteMax}</span>
+                    </label>
+                  </div>
+                )}
               </div>
             </>
           )}
@@ -1569,32 +1883,71 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
                   </label>
                 </div>
 
-                {/* Artist Layer Quick Locks: Alpha Lock & Clipping Mask */}
-                <div className="flex items-center gap-1.5 pt-0.5">
+                {/* Artist Layer Quick Locks: Alpha Lock, Clip Mask, Position Lock */}
+                <div className="flex items-center gap-1 pt-0.5">
                   <button
                     type="button"
                     title="Alpha Lock (/) — Paint strictly inside existing pixels"
                     onClick={() => onUpdateLayer(activeLayer.id, { alphaLock: !activeLayer.alphaLock })}
-                    className={`flex-1 py-1 px-1.5 rounded text-[10px] font-medium flex items-center justify-center gap-1 border cursor-pointer transition-colors ${
+                    className={`flex-1 py-1 px-1 rounded text-[9.5px] font-medium flex items-center justify-center gap-1 border cursor-pointer transition-colors ${
                       activeLayer.alphaLock
                         ? 'bg-[var(--ps-accent)] text-white border-[var(--ps-accent-bright)]'
                         : 'bg-[var(--ps-bg-control)] text-[var(--ps-text-muted)] border-[var(--ps-border-subtle)] hover:text-[var(--ps-text)]'
                     }`}
                   >
-                    <Grid className="w-3 h-3" /> Alpha Lock
+                    <Grid className="w-2.5 h-2.5" /> α Lock
                   </button>
                   <button
                     type="button"
                     title="Clipping Mask (Alt+Ctrl+G) — Clip this layer to the layer directly below"
                     onClick={() => onUpdateLayer(activeLayer.id, { clippingMask: !activeLayer.clippingMask })}
-                    className={`flex-1 py-1 px-1.5 rounded text-[10px] font-medium flex items-center justify-center gap-1 border cursor-pointer transition-colors ${
+                    className={`flex-1 py-1 px-1 rounded text-[9.5px] font-medium flex items-center justify-center gap-1 border cursor-pointer transition-colors ${
                       activeLayer.clippingMask
                         ? 'bg-[var(--ps-accent)] text-white border-[var(--ps-accent-bright)]'
                         : 'bg-[var(--ps-bg-control)] text-[var(--ps-text-muted)] border-[var(--ps-border-subtle)] hover:text-[var(--ps-text)]'
                     }`}
                   >
-                    <CornerDownRight className="w-3 h-3" /> Clip Mask
+                    <CornerDownRight className="w-2.5 h-2.5" /> Clip
                   </button>
+                  <button
+                    type="button"
+                    title="Lock Layer Position (prevents accidental Move tool nudges while allowing painting)"
+                    onClick={() => onUpdateLayer(activeLayer.id, { positionLocked: !activeLayer.positionLocked })}
+                    className={`flex-1 py-1 px-1 rounded text-[9.5px] font-medium flex items-center justify-center gap-1 border cursor-pointer transition-colors ${
+                      activeLayer.positionLocked
+                        ? 'bg-amber-500 text-black border-amber-400 font-semibold'
+                        : 'bg-[var(--ps-bg-control)] text-[var(--ps-text-muted)] border-[var(--ps-border-subtle)] hover:text-[var(--ps-text)]'
+                    }`}
+                  >
+                    <Lock className="w-2.5 h-2.5" /> Pos
+                  </button>
+                </div>
+
+                {/* Layer Type Quick Filter Chips */}
+                <div className="flex items-center gap-0.5 pt-0.5">
+                  {(
+                    [
+                      ['all', 'All'],
+                      ['raster', 'Pix'],
+                      ['text', 'Txt'],
+                      ['vector', 'Vec'],
+                      ['adjustment', 'Adj'],
+                      ['group', 'Grp'],
+                    ] as const
+                  ).map(([kind, label]) => (
+                    <button
+                      key={kind}
+                      type="button"
+                      onClick={() => setLayerTypeFilter(kind)}
+                      className={`flex-1 py-0.5 rounded text-[9px] font-medium cursor-pointer transition-colors ${
+                        layerTypeFilter === kind
+                          ? 'bg-[var(--ps-accent)] text-white'
+                          : 'bg-[var(--ps-bg-app)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
                 </div>
               </div>
             )}
@@ -1636,14 +1989,25 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
                       setDragOverLayerId(null);
                     }}
                     onContextMenu={(e) => onLayerContextMenu(e, layer)}
+                    style={{
+                      borderLeftWidth: layer.colorTag && layer.colorTag !== 'none' ? 3 : 0,
+                      borderLeftColor: layer.colorTag && layer.colorTag !== 'none' ? LAYER_TAG_HEX[layer.colorTag] : 'transparent',
+                    }}
                     className={`flex items-center gap-1.5 px-2 py-1.5 transition-colors ${
                       isActive ? 'bg-[var(--ps-accent-soft)]' : 'hover:bg-[var(--ps-bg-control)]/50'
                     } ${isDropTarget ? 'border-t-2 border-t-[var(--ps-accent-bright)]' : ''}`}
                   >
                     <button
                       type="button"
+                      title="Click to toggle visibility · Alt+Click to Solo this layer"
                       aria-label={`${layer.visible ? 'Hide' : 'Show'} layer ${layer.name}`}
-                      onClick={() => onUpdateLayer(layer.id, { visible: !layer.visible })}
+                      onClick={(e) => {
+                        if (e.altKey && onSoloLayer) {
+                          onSoloLayer(layer.id);
+                        } else {
+                          onUpdateLayer(layer.id, { visible: !layer.visible });
+                        }
+                      }}
                       className="p-1 text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer shrink-0"
                     >
                       {layer.visible ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5 opacity-40" />}
@@ -1691,6 +2055,23 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
                         />
                       )}
                       <div
+                        title={
+                          layer.type === 'text'
+                            ? 'Double-click to edit text · Ctrl+Click to select layer pixels'
+                            : 'Ctrl+Click to select layer pixels'
+                        }
+                        onClick={(e) => {
+                          if ((e.ctrlKey || e.metaKey) && onSelectLayerPixels) {
+                            e.stopPropagation();
+                            onSelectLayerPixels(layer.id);
+                          }
+                        }}
+                        onDoubleClick={(e) => {
+                          if (layer.type === 'text' && onEditTextLayerOnCanvas) {
+                            e.stopPropagation();
+                            onEditTextLayerOnCanvas(layer.id);
+                          }
+                        }}
                         className={`w-9 h-7 rounded-[2px] border border-[var(--ps-border-subtle)] overflow-hidden flex items-center justify-center shrink-0 ${
                           layer.type === 'adjustment'
                             ? 'bg-gradient-to-br from-[#38bdf8]/25 to-[#0ea5e9]/10'

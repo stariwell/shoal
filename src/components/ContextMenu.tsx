@@ -151,8 +151,8 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
 
   if (!menu) return null;
 
-  const estW = menu.kind === 'brush-popover' ? 358 : 204;
-  const estH = menu.kind === 'brush-popover' ? 318 : Math.min(400, (menu.items?.length || 6) * 25 + 20);
+  const estW = menu.kind === 'brush-popover' ? 416 : 204;
+  const estH = menu.kind === 'brush-popover' ? 364 : Math.min(400, (menu.items?.length || 6) * 25 + 20);
   const left = Math.max(8, Math.min(window.innerWidth - estW - 8, menu.x - (menu.kind === 'brush-popover' ? 20 : 0)));
   const top = Math.max(8, Math.min(window.innerHeight - estH - 8, menu.y - (menu.kind === 'brush-popover' ? 20 : 0)));
 
@@ -173,7 +173,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
         aria-label="Drawing Tablet Brush and Color Wheel Popover"
         style={{ left, top }}
         onContextMenu={(e) => e.preventDefault()}
-        className="fixed z-50 w-[358px] max-w-[calc(100vw-16px)] max-h-[calc(100vh-16px)] overflow-hidden bg-[var(--ps-bg-panel)]/97 backdrop-blur-md border border-[var(--ps-border-subtle)] rounded-lg shadow-2xl p-2 text-[10px] space-y-1.5 select-none"
+        className="fixed z-50 w-[416px] max-w-[calc(100vw-16px)] max-h-[calc(100vh-16px)] overflow-hidden bg-[var(--ps-bg-panel)]/97 backdrop-blur-md border border-[var(--ps-border-subtle)] rounded-lg shadow-2xl p-2 text-[10px] space-y-1.5 select-none"
       >
         {/* Ultra-Slim Header */}
         <div className="flex items-center justify-between gap-1.5 pb-1 border-b border-[var(--ps-border)]">
@@ -210,8 +210,8 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
           </div>
         </div>
 
-        {/* Compact Side-by-Side Layout: Color Wheel + Sliders (Left) | Visual Brush Gallery (Right) */}
-        <div className="grid grid-cols-[148px_1fr] gap-2 items-stretch">
+        {/* Side-by-Side Layout: Large Color Wheel + Sliders (Left) | Visual Brush Gallery (Right) */}
+        <div className="grid grid-cols-[184px_1fr] gap-2 items-stretch">
           {/* Left Column: Rotating Color Wheel + Swatches + 3 Core Sliders */}
           <div className="flex flex-col justify-between gap-1.5">
             <div className="p-1.5 rounded-md bg-[var(--ps-bg-app)]/75 border border-[var(--ps-border)] space-y-1">
@@ -220,7 +220,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
                 onChange={onChangeFgColor}
                 mode={colorWheelMode}
                 onChangeMode={onChangeColorWheelMode}
-                size={108}
+                size={164}
                 compact
                 showModePills={false}
                 showHarmonySwatches={false}

@@ -51,6 +51,7 @@ import type {
   BlendMode,
   BrushSettings,
   FilterDialogType,
+  FreeTransformState,
   Layer,
   SelectionRegion,
   SymmetryMode,
@@ -72,13 +73,19 @@ import { ShoalLogo } from './ShoalLogo';
 import { TOOL_REGISTRY } from './Toolbar';
 import { ArtistColorWheel } from './ArtistColorWheel';
 import type { ColorWheelMode } from '../engine/colorWheel';
+import type { ShapeToolOptions, TextToolOptions } from './OptionsBar';
+import {
+  COMPOSITION_GUIDE_OPTIONS,
+  GRADIENT_MAP_PRESETS,
+  type CompositionGuideType,
+} from '../engine/studioProFeatures';
 
 type MobileSheet = 'none' | 'tools' | 'brush' | 'color' | 'adjust' | 'layers' | 'more';
 
 const MOBILE_FAVORITE_TOOLS: ToolId[] = [
   'brush',
   'eraser',
-  'marquee-rect',
+  'quick-select',
   'lasso',
   'healing',
   'move',
@@ -105,11 +112,11 @@ const MOBILE_TOOL_GROUPS: Array<{ title: string; tools: ToolId[] }> = [
   },
   {
     title: 'Fill & Color',
-    tools: ['bucket', 'gradient', 'eyedropper'],
+    tools: ['bucket', 'gradient', 'eyedropper', 'measure'],
   },
   {
     title: 'Select & Crop',
-    tools: ['marquee-rect', 'marquee-ellipse', 'lasso', 'lasso-poly', 'magic-wand', 'crop'],
+    tools: ['quick-select', 'magic-wand', 'marquee-rect', 'marquee-ellipse', 'lasso', 'lasso-poly', 'crop'],
   },
   {
     title: 'Vector, Type & View',
@@ -137,9 +144,11 @@ function shortToolLabel(id: ToolId): string {
     'marquee-ellipse': 'Oval Sel',
     lasso: 'Lasso',
     'lasso-poly': 'Poly Lasso',
+    'quick-select': 'Quick Sel',
     'magic-wand': 'Wand',
     crop: 'Crop',
     eyedropper: 'Pick',
+    measure: 'Ruler',
     healing: 'Spot Heal',
     brush: 'Brush',
     pencil: 'Pencil',
@@ -323,6 +332,48 @@ export interface MobileWorkspaceProps {
   onOpenCollab: () => void;
   onOpenPreferences: () => void;
   onSwitchToDesktopLayout?: () => void;
+  // Photoshop Mobile 1:1 Parity Props
+  freeTransform?: FreeTransformState | null;
+  onChangeFreeTransform?: (patch: Partial<FreeTransformState>) => void;
+  onCommitFreeTransform?: () => void;
+  onCancelFreeTransform?: () => void;
+  onFlipActiveLayer?: (dir: 'horizontal' | 'vertical') => void;
+  hasPendingCrop?: boolean;
+  onApplyCrop?: () => void;
+  onCancelCrop?: () => void;
+  editingMask?: boolean;
+  onToggleEditingMask?: () => void;
+  quickSelectMode?: 'add' | 'subtract';
+  onChangeQuickSelectMode?: (m: 'add' | 'subtract') => void;
+  onOpenRefineEdge?: () => void;
+  onOpenColorRange?: () => void;
+  onCreateMaskFromSelection?: () => void;
+  clonePickMode?: boolean;
+  onToggleClonePickMode?: () => void;
+  shapeOpts?: ShapeToolOptions;
+  onChangeShapeOpts?: (patch: Partial<ShapeToolOptions>) => void;
+  textOpts?: TextToolOptions;
+  onChangeTextOpts?: (patch: Partial<TextToolOptions>) => void;
+  isEditingText?: boolean;
+  onCommitTextEdit?: () => void;
+  onCancelTextEdit?: () => void;
+  compositionGuide?: CompositionGuideType;
+  onChangeCompositionGuide?: (g: CompositionGuideType) => void;
+  onToggleReferenceWindow?: () => void;
+  onOpenTimelapse?: () => void;
+  onTrimTransparent?: () => void;
+  onFlattenImage?: () => void;
+  onRemoveBackground?: () => void;
+  onSelectSubject?: () => void;
+  onStrokeSelection?: () => void;
+  // Multi-Document Tabs & Pro Quick Actions
+  docTabs?: Array<{ id: string; name: string; width: number; height: number }>;
+  activeTabId?: string | null;
+  onSelectDocTab?: (id: string) => void;
+  onCloseDocTab?: (id: string) => void;
+  onQuickProFilter?: (kind: 'auto-tone' | 'auto-color' | 'equalize' | 'clouds' | 'difference-clouds') => void;
+  onOpenActionsModal?: () => void;
+  onQuickExportPng?: () => void;
 }
 
 export const MobileWorkspace: React.FC<MobileWorkspaceProps> = ({
@@ -388,9 +439,50 @@ export const MobileWorkspace: React.FC<MobileWorkspaceProps> = ({
   onOpenCollab,
   onOpenPreferences,
   onSwitchToDesktopLayout,
+  freeTransform = null,
+  onChangeFreeTransform,
+  onCommitFreeTransform,
+  onCancelFreeTransform,
+  onFlipActiveLayer,
+  hasPendingCrop = false,
+  onApplyCrop,
+  onCancelCrop,
+  editingMask = false,
+  onToggleEditingMask,
+  quickSelectMode = 'add',
+  onChangeQuickSelectMode,
+  onOpenRefineEdge,
+  onOpenColorRange,
+  onCreateMaskFromSelection,
+  clonePickMode = false,
+  onToggleClonePickMode,
+  shapeOpts,
+  onChangeShapeOpts,
+  textOpts,
+  onChangeTextOpts,
+  isEditingText = false,
+  onCommitTextEdit,
+  onCancelTextEdit,
+  compositionGuide = 'none',
+  onChangeCompositionGuide,
+  onToggleReferenceWindow,
+  onOpenTimelapse,
+  onTrimTransparent,
+  onFlattenImage,
+  onRemoveBackground,
+  onSelectSubject,
+  onStrokeSelection,
+  docTabs = [],
+  activeTabId = null,
+  onSelectDocTab,
+  onCloseDocTab,
+  onQuickProFilter,
+  onOpenActionsModal,
+  onQuickExportPng,
 }) => {
   const [sheet, setSheet] = useState<MobileSheet>('none');
   const [edgeRailCollapsed, setEdgeRailCollapsed] = useState(false);
+  const [showLayerFx, setShowLayerFx] = useState(false);
 
   const activeLayer = layers.find((l) => l.id === activeLayerId) || layers[0];
   const rgb = hexToRgb(fgColor);
@@ -409,7 +501,15 @@ export const MobileWorkspace: React.FC<MobileWorkspaceProps> = ({
     activeTool === 'burn' ||
     activeTool === 'sponge' ||
     activeTool === 'healing' ||
-    activeTool === 'clone';
+    activeTool === 'clone' ||
+    activeTool === 'quick-select';
+
+  const isShapeTool =
+    activeTool === 'shape-rect' ||
+    activeTool === 'shape-ellipse' ||
+    activeTool === 'shape-line' ||
+    activeTool === 'shape-polygon' ||
+    activeTool === 'shape-splat';
 
   const toggleSheet = (next: MobileSheet) => {
     setSheet((cur) => (cur === next ? 'none' : next));
@@ -572,47 +672,320 @@ export const MobileWorkspace: React.FC<MobileWorkspaceProps> = ({
               </button>
             </div>
 
-            {/* Photoshop Mobile Contextual Action Bar (Selection -> Move -> Quick Paint) */}
-            {selection ? (
+            {/* Photoshop Mobile Contextual Action Bar (Transform -> Crop -> Mask -> Quick Select / Selection -> Clone -> Text -> Shape -> Move -> Paint) */}
+            {freeTransform ? (
+              <div
+                data-testid="mobile-transform-bar"
+                className="pointer-events-auto flex items-center gap-1 px-1.5 py-1 rounded-2xl bg-[var(--ps-bg-panel)]/95 backdrop-blur-md border border-[var(--ps-accent)] shadow-xl overflow-x-auto max-w-[calc(100%-116px)]"
+              >
+                <button
+                  type="button"
+                  onClick={() => onChangeFreeTransform?.({ rotationDeg: (freeTransform.rotationDeg + 90) % 360 })}
+                  className="h-10 px-2.5 rounded-xl bg-[var(--ps-bg-control)] text-[11px] font-medium whitespace-nowrap cursor-pointer"
+                >
+                  +90°
+                </button>
+                {onFlipActiveLayer && (
+                  <button
+                    type="button"
+                    onClick={() => onFlipActiveLayer('horizontal')}
+                    className="h-10 px-2.5 rounded-xl bg-[var(--ps-bg-control)] text-[11px] font-medium whitespace-nowrap cursor-pointer"
+                  >
+                    Flip H
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={onCancelFreeTransform}
+                  className="h-10 px-2.5 rounded-xl bg-[var(--ps-bg-control)] text-[11px] font-medium whitespace-nowrap cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={onCommitFreeTransform}
+                  className="h-10 px-3 rounded-xl bg-[var(--ps-accent)] text-white text-[11px] font-semibold whitespace-nowrap cursor-pointer"
+                >
+                  Done
+                </button>
+              </div>
+            ) : hasPendingCrop ? (
+              <div
+                data-testid="mobile-crop-bar"
+                className="pointer-events-auto flex items-center gap-1 px-1.5 py-1 rounded-2xl bg-[var(--ps-bg-panel)]/95 backdrop-blur-md border border-[var(--ps-accent)] shadow-xl"
+              >
+                <button
+                  type="button"
+                  onClick={onCancelCrop}
+                  className="h-10 px-3 rounded-xl bg-[var(--ps-bg-control)] text-[11px] font-medium cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={onApplyCrop}
+                  className="h-10 px-3 rounded-xl bg-[var(--ps-accent)] text-white text-[11px] font-semibold cursor-pointer"
+                >
+                  Apply Crop
+                </button>
+              </div>
+            ) : editingMask ? (
+              <div
+                data-testid="mobile-mask-bar"
+                className="pointer-events-auto flex items-center gap-1 px-1.5 py-1 rounded-2xl bg-[var(--ps-bg-panel)]/95 backdrop-blur-md border border-amber-400/70 shadow-xl overflow-x-auto max-w-[calc(100%-116px)]"
+              >
+                <button
+                  type="button"
+                  onClick={() => onChangeFgColor('#ffffff')}
+                  className={`h-10 px-2.5 rounded-xl text-[11px] font-semibold whitespace-nowrap cursor-pointer ${
+                    fgColor.toLowerCase() === '#ffffff' ? 'bg-white text-black' : 'bg-[var(--ps-bg-control)] text-[var(--ps-text)]'
+                  }`}
+                >
+                  Reveal
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeFgColor('#000000')}
+                  className={`h-10 px-2.5 rounded-xl text-[11px] font-semibold whitespace-nowrap cursor-pointer ${
+                    fgColor.toLowerCase() === '#000000' ? 'bg-black text-white ring-1 ring-white/50' : 'bg-[var(--ps-bg-control)] text-[var(--ps-text)]'
+                  }`}
+                >
+                  Hide
+                </button>
+                <button
+                  type="button"
+                  onClick={onToggleEditingMask}
+                  className="h-10 px-3 rounded-xl bg-amber-500 text-black text-[11px] font-semibold whitespace-nowrap cursor-pointer"
+                >
+                  Exit Mask
+                </button>
+              </div>
+            ) : selection || activeTool === 'quick-select' ? (
               <div
                 data-testid="mobile-selection-bar"
                 className="pointer-events-auto flex items-center gap-1 px-1.5 py-1 rounded-2xl bg-[var(--ps-bg-panel)]/95 backdrop-blur-md border border-[var(--ps-accent)]/60 shadow-xl overflow-x-auto max-w-[calc(100%-116px)]"
               >
+                {activeTool === 'quick-select' && onChangeQuickSelectMode && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => onChangeQuickSelectMode('add')}
+                      className={`h-10 px-2.5 rounded-xl text-[11px] font-semibold whitespace-nowrap cursor-pointer ${
+                        quickSelectMode === 'add' ? 'bg-[var(--ps-accent)] text-white' : 'bg-[var(--ps-bg-control)]'
+                      }`}
+                    >
+                      + Add
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onChangeQuickSelectMode('subtract')}
+                      className={`h-10 px-2.5 rounded-xl text-[11px] font-semibold whitespace-nowrap cursor-pointer ${
+                        quickSelectMode === 'subtract' ? 'bg-rose-600 text-white' : 'bg-[var(--ps-bg-control)]'
+                      }`}
+                    >
+                      − Sub
+                    </button>
+                  </>
+                )}
+                {selection && (
+                  <>
+                    {onOpenRefineEdge && (
+                      <button
+                        type="button"
+                        onClick={onOpenRefineEdge}
+                        className="h-10 px-2.5 rounded-xl bg-[var(--ps-bg-control)] text-[11px] font-medium whitespace-nowrap cursor-pointer"
+                      >
+                        Refine
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => (onCreateMaskFromSelection ? onCreateMaskFromSelection() : activeLayer && onAddOrToggleLayerMask(activeLayer.id))}
+                      className="h-10 px-2.5 rounded-xl bg-[var(--ps-bg-control)] text-[11px] font-medium whitespace-nowrap cursor-pointer"
+                    >
+                      Mask
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onInvertSelection}
+                      className="h-10 px-2.5 rounded-xl bg-[var(--ps-bg-control)] text-[11px] font-medium whitespace-nowrap cursor-pointer"
+                    >
+                      Invert
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onContentAwareFill}
+                      className="h-10 px-2.5 rounded-xl bg-[var(--ps-bg-control)] text-[11px] font-medium whitespace-nowrap cursor-pointer"
+                    >
+                      Fill
+                    </button>
+                    {onStrokeSelection && (
+                      <button
+                        type="button"
+                        onClick={onStrokeSelection}
+                        className="h-10 px-2.5 rounded-xl bg-[var(--ps-bg-control)] text-[11px] font-medium whitespace-nowrap cursor-pointer"
+                      >
+                        Stroke
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={onClearLayer}
+                      className="h-10 px-2.5 rounded-xl bg-[var(--ps-bg-control)] text-[11px] font-medium whitespace-nowrap cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onDeselect}
+                      className="h-10 px-2.5 rounded-xl bg-[var(--ps-accent)] text-white text-[11px] font-semibold whitespace-nowrap cursor-pointer"
+                    >
+                      Done
+                    </button>
+                  </>
+                )}
+              </div>
+            ) : activeTool === 'clone' && onToggleClonePickMode ? (
+              <div
+                data-testid="mobile-clone-bar"
+                className="pointer-events-auto flex items-center gap-1 p-1 rounded-2xl bg-[var(--ps-bg-panel)]/92 backdrop-blur-md border border-[var(--ps-border)] shadow-xl shrink-0"
+              >
                 <button
                   type="button"
-                  onClick={onInvertSelection}
-                  className="h-10 px-2.5 rounded-xl bg-[var(--ps-bg-control)] text-[11px] font-medium whitespace-nowrap cursor-pointer"
+                  onClick={onToggleClonePickMode}
+                  className={`h-11 px-3 rounded-xl text-[11px] font-semibold cursor-pointer ${
+                    clonePickMode ? 'bg-emerald-500 text-black' : 'bg-[var(--ps-bg-control)] text-[var(--ps-text)]'
+                  }`}
                 >
-                  Invert
+                  {clonePickMode ? 'Tap Canvas Source…' : 'Pick Clone Source'}
+                </button>
+              </div>
+            ) : activeTool === 'text' && textOpts && onChangeTextOpts ? (
+              <div
+                data-testid="mobile-text-bar"
+                onMouseDown={(e) => e.preventDefault()}
+                className="pointer-events-auto flex items-center gap-1 px-1.5 py-1 rounded-2xl bg-[var(--ps-bg-panel)]/95 backdrop-blur-md border border-[var(--ps-border)] shadow-xl overflow-x-auto max-w-[calc(100%-116px)]"
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    const fonts = ['Plus Jakarta Sans', 'Playfair Display', 'Georgia', 'JetBrains Mono', 'Impact'];
+                    const idx = fonts.indexOf(textOpts.fontFamily);
+                    onChangeTextOpts({ fontFamily: fonts[(idx + 1) % fonts.length] });
+                  }}
+                  className="h-10 px-2 rounded-xl bg-[var(--ps-bg-control)] text-[10.5px] font-medium whitespace-nowrap cursor-pointer"
+                  style={{ fontFamily: `"${textOpts.fontFamily}", sans-serif` }}
+                >
+                  {textOpts.fontFamily.split(' ')[0]}
                 </button>
                 <button
                   type="button"
-                  onClick={() => activeLayer && onAddOrToggleLayerMask(activeLayer.id)}
-                  className="h-10 px-2.5 rounded-xl bg-[var(--ps-bg-control)] text-[11px] font-medium whitespace-nowrap cursor-pointer"
+                  onClick={() => onChangeTextOpts({ fontSize: Math.max(12, textOpts.fontSize - 6) })}
+                  className="h-10 px-2 rounded-xl bg-[var(--ps-bg-control)] text-[11px] font-bold cursor-pointer"
                 >
-                  Mask
+                  A−
+                </button>
+                <span className="font-mono-num text-[10.5px] px-0.5">{textOpts.fontSize}</span>
+                <button
+                  type="button"
+                  onClick={() => onChangeTextOpts({ fontSize: Math.min(200, textOpts.fontSize + 6) })}
+                  className="h-10 px-2 rounded-xl bg-[var(--ps-bg-control)] text-[11px] font-bold cursor-pointer"
+                >
+                  A+
                 </button>
                 <button
                   type="button"
-                  onClick={onContentAwareFill}
-                  className="h-10 px-2.5 rounded-xl bg-[var(--ps-bg-control)] text-[11px] font-medium whitespace-nowrap cursor-pointer"
+                  onClick={() => onChangeTextOpts({ fontWeight: textOpts.fontWeight === '700' ? '400' : '700' })}
+                  className={`h-10 px-2.5 rounded-xl text-[11px] font-bold cursor-pointer ${
+                    textOpts.fontWeight === '700' ? 'bg-[var(--ps-accent)] text-white' : 'bg-[var(--ps-bg-control)]'
+                  }`}
                 >
-                  Fill
+                  B
                 </button>
                 <button
                   type="button"
-                  onClick={onClearLayer}
-                  className="h-10 px-2.5 rounded-xl bg-[var(--ps-bg-control)] text-[11px] font-medium whitespace-nowrap cursor-pointer"
+                  onClick={() => onChangeTextOpts({ fontStyle: textOpts.fontStyle === 'italic' ? 'normal' : 'italic' })}
+                  className={`h-10 px-2.5 rounded-xl text-[11px] italic cursor-pointer ${
+                    textOpts.fontStyle === 'italic' ? 'bg-[var(--ps-accent)] text-white' : 'bg-[var(--ps-bg-control)]'
+                  }`}
                 >
-                  Clear
+                  I
                 </button>
                 <button
                   type="button"
-                  onClick={onDeselect}
-                  className="h-10 px-2.5 rounded-xl bg-[var(--ps-accent)] text-white text-[11px] font-semibold whitespace-nowrap cursor-pointer"
+                  onClick={() => toggleSheet('color')}
+                  className="w-9 h-9 rounded-full border-2 border-white shrink-0 cursor-pointer"
+                  style={{ backgroundColor: fgColor }}
+                  aria-label="Text color"
+                />
+                {isEditingText && onCommitTextEdit && (
+                  <button
+                    type="button"
+                    onClick={onCommitTextEdit}
+                    className="h-10 px-3 rounded-xl bg-[var(--ps-accent)] text-white text-[11px] font-semibold whitespace-nowrap cursor-pointer"
+                  >
+                    Done
+                  </button>
+                )}
+                {isEditingText && onCancelTextEdit && (
+                  <button
+                    type="button"
+                    aria-label="Cancel text edit"
+                    onClick={onCancelTextEdit}
+                    className="h-10 px-2.5 rounded-xl bg-[var(--ps-bg-control)] text-[var(--ps-text-muted)] text-[11px] font-semibold cursor-pointer"
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
+            ) : isShapeTool && shapeOpts && onChangeShapeOpts ? (
+              <div
+                data-testid="mobile-shape-bar"
+                className="pointer-events-auto flex items-center gap-1.5 px-2 py-1 rounded-2xl bg-[var(--ps-bg-panel)]/95 backdrop-blur-md border border-[var(--ps-border)] shadow-xl overflow-x-auto max-w-[calc(100%-116px)]"
+              >
+                <label className="flex items-center gap-1 text-[10.5px] whitespace-nowrap">
+                  <input
+                    type="checkbox"
+                    checked={shapeOpts.fillEnabled}
+                    onChange={(e) => onChangeShapeOpts({ fillEnabled: e.target.checked })}
+                  />
+                  <span>Fill</span>
+                  <input
+                    type="color"
+                    value={shapeOpts.fillColor}
+                    onChange={(e) => onChangeShapeOpts({ fillColor: e.target.value, fillEnabled: true })}
+                    className="w-6 h-6 rounded bg-transparent cursor-pointer"
+                  />
+                </label>
+                <label className="flex items-center gap-1 text-[10.5px] whitespace-nowrap">
+                  <span>Stroke</span>
+                  <input
+                    type="color"
+                    value={shapeOpts.strokeColor}
+                    onChange={(e) => onChangeShapeOpts({ strokeColor: e.target.value })}
+                    className="w-6 h-6 rounded bg-transparent cursor-pointer"
+                  />
+                </label>
+                <button
+                  type="button"
+                  onClick={() => onChangeShapeOpts({ strokeWidth: (shapeOpts.strokeWidth + 2) % 16 })}
+                  className="h-9 px-2 rounded-xl bg-[var(--ps-bg-control)] font-mono-num text-[10.5px] whitespace-nowrap cursor-pointer"
                 >
-                  Done
+                  {shapeOpts.strokeWidth}px
                 </button>
+                {activeTool === 'shape-polygon' && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChangeShapeOpts({
+                        sides: (shapeOpts.sides || 6) >= 12 ? 3 : (shapeOpts.sides || 6) + 1,
+                      })
+                    }
+                    className="h-9 px-2 rounded-xl bg-[var(--ps-bg-control)] font-mono-num text-[10.5px] whitespace-nowrap cursor-pointer"
+                  >
+                    {shapeOpts.sides || 6} sides
+                  </button>
+                )}
               </div>
             ) : activeTool === 'move' ? (
               <div
@@ -943,7 +1316,7 @@ export const MobileWorkspace: React.FC<MobileWorkspaceProps> = ({
                       onChange={onChangeFgColor}
                       mode={colorWheelMode}
                       onChangeMode={onChangeColorWheelMode}
-                      size={212}
+                      size={260}
                       showModePills
                       showHarmonySwatches
                     />
@@ -1110,11 +1483,52 @@ export const MobileWorkspace: React.FC<MobileWorkspaceProps> = ({
 
                   <div className="space-y-2">
                     <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--ps-text-muted)]">
-                      Everyday Filters
+                      Auto &amp; Pro Adjustments
                     </div>
                     <div className="grid grid-cols-3 gap-1.5">
+                      {onQuickProFilter && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSheet('none');
+                              onQuickProFilter('auto-tone');
+                            }}
+                            className="min-h-[44px] px-2 rounded-xl bg-[var(--ps-accent)]/20 border border-[var(--ps-accent)]/50 text-[11px] font-semibold text-center cursor-pointer"
+                          >
+                            Auto Tone
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSheet('none');
+                              onQuickProFilter('auto-color');
+                            }}
+                            className="min-h-[44px] px-2 rounded-xl bg-[var(--ps-accent)]/20 border border-[var(--ps-accent)]/50 text-[11px] font-semibold text-center cursor-pointer"
+                          >
+                            Auto Color
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSheet('none');
+                              onQuickProFilter('clouds');
+                            }}
+                            className="min-h-[44px] px-2 rounded-xl bg-[var(--ps-bg-control)] border border-[var(--ps-border-subtle)] text-[11px] font-medium text-center cursor-pointer"
+                          >
+                            Clouds
+                          </button>
+                        </>
+                      )}
                       {(
                         [
+                          ['black-and-white', 'B&W Mixer'],
+                          ['shadows-highlights', 'Shadows/Hi'],
+                          ['channel-mixer', 'Ch. Mixer'],
+                          ['selective-color', 'Selective'],
+                          ['spherize', 'Spherize'],
+                          ['twirl', 'Twirl'],
+                          ['wave', 'Wave'],
                           ['high-pass', 'High Pass'],
                           ['sharpen', 'Unsharp Mask'],
                           ['gaussian-blur', 'Gaussian Blur'],
@@ -1170,34 +1584,40 @@ export const MobileWorkspace: React.FC<MobileWorkspaceProps> = ({
                 <div className="space-y-3">
                   {activeLayer && (
                     <div className="p-3 rounded-2xl bg-[var(--ps-bg-app)] border border-[var(--ps-border)] space-y-2.5">
-                      <div className="flex items-center gap-2">
-                        <select
-                          aria-label="Mobile layer blend mode"
-                          value={activeLayer.blendMode}
-                          onChange={(e) => onUpdateLayer(activeLayer.id, { blendMode: e.target.value as BlendMode })}
-                          className="flex-1 min-h-[42px] px-2.5 rounded-xl bg-[var(--ps-bg-control)] border border-[var(--ps-border-subtle)] text-[12px]"
-                        >
-                          {BLEND_OPTIONS.map((m) => (
-                            <option key={m.value} value={m.value}>
-                              {m.label}
-                            </option>
-                          ))}
-                        </select>
+                      {/* Live Blend Mode Horizontal Preview Strip (Photoshop Mobile Parity!) */}
+                      <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 -mx-0.5 px-0.5">
+                        {BLEND_OPTIONS.map((m) => (
+                          <button
+                            key={m.value}
+                            type="button"
+                            onClick={() => onUpdateLayer(activeLayer.id, { blendMode: m.value })}
+                            className={`h-9 px-3 rounded-xl text-[11px] font-medium whitespace-nowrap shrink-0 border cursor-pointer transition-colors ${
+                              activeLayer.blendMode === m.value
+                                ? 'bg-[var(--ps-accent)] text-white border-[var(--ps-accent-bright)] font-semibold'
+                                : 'bg-[var(--ps-bg-control)] border-[var(--ps-border-subtle)] text-[var(--ps-text-muted)]'
+                            }`}
+                          >
+                            {m.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="flex items-center gap-1.5">
                         <button
                           type="button"
                           onClick={() => onUpdateLayer(activeLayer.id, { alphaLock: !activeLayer.alphaLock })}
-                          className={`min-h-[42px] px-2.5 rounded-xl text-[11px] font-medium flex items-center gap-1 border cursor-pointer ${
+                          className={`flex-1 min-h-[40px] px-2 rounded-xl text-[11px] font-medium flex items-center justify-center gap-1 border cursor-pointer ${
                             activeLayer.alphaLock
                               ? 'bg-[var(--ps-accent)] text-white border-[var(--ps-accent-bright)]'
                               : 'bg-[var(--ps-bg-control)] border-[var(--ps-border-subtle)]'
                           }`}
                         >
-                          <Grid className="w-3.5 h-3.5" /> α
+                          <Grid className="w-3.5 h-3.5" /> α Lock
                         </button>
                         <button
                           type="button"
                           onClick={() => onUpdateLayer(activeLayer.id, { clippingMask: !activeLayer.clippingMask })}
-                          className={`min-h-[42px] px-2.5 rounded-xl text-[11px] font-medium flex items-center gap-1 border cursor-pointer ${
+                          className={`flex-1 min-h-[40px] px-2 rounded-xl text-[11px] font-medium flex items-center justify-center gap-1 border cursor-pointer ${
                             activeLayer.clippingMask
                               ? 'bg-[var(--ps-accent)] text-white border-[var(--ps-accent-bright)]'
                               : 'bg-[var(--ps-bg-control)] border-[var(--ps-border-subtle)]'
@@ -1205,7 +1625,24 @@ export const MobileWorkspace: React.FC<MobileWorkspaceProps> = ({
                         >
                           <CornerDownRight className="w-3.5 h-3.5" /> Clip
                         </button>
+                        <button
+                          type="button"
+                          data-testid="mobile-layer-fx-toggle"
+                          onClick={() => setShowLayerFx((v) => !v)}
+                          className={`flex-1 min-h-[40px] px-2 rounded-xl text-[11px] font-semibold flex items-center justify-center gap-1 border cursor-pointer ${
+                            showLayerFx ||
+                            activeLayer.effects.dropShadow.enabled ||
+                            activeLayer.effects.outerGlow.enabled ||
+                            activeLayer.effects.stroke.enabled ||
+                            activeLayer.effects.colorOverlay?.enabled
+                              ? 'bg-[var(--ps-accent)] text-white border-[var(--ps-accent-bright)]'
+                              : 'bg-[var(--ps-bg-control)] border-[var(--ps-border-subtle)]'
+                          }`}
+                        >
+                          <Sparkles className="w-3.5 h-3.5" /> Layer FX
+                        </button>
                       </div>
+
                       <label className="flex items-center gap-2.5 text-[12px]">
                         <span className="text-[var(--ps-text-muted)] shrink-0">Opacity</span>
                         <input
@@ -1218,6 +1655,209 @@ export const MobileWorkspace: React.FC<MobileWorkspaceProps> = ({
                         />
                         <span className="font-mono-num w-9 text-right">{activeLayer.opacity}%</span>
                       </label>
+
+                      {/* Mobile Layer FX Sheet Controls (Drop Shadow, Outer Glow, Stroke, Color Overlay) */}
+                      {showLayerFx && (
+                        <div data-testid="mobile-layer-fx-panel" className="pt-2 border-t border-[var(--ps-border)] space-y-2 text-[11.5px]">
+                          <label className="flex items-center justify-between gap-2">
+                            <span className="flex items-center gap-2">
+                              <input
+                                type="checkbox"
+                                checked={activeLayer.effects.dropShadow.enabled}
+                                onChange={(e) =>
+                                  onUpdateLayer(activeLayer.id, {
+                                    effects: {
+                                      ...activeLayer.effects,
+                                      dropShadow: { ...activeLayer.effects.dropShadow, enabled: e.target.checked },
+                                    },
+                                  })
+                                }
+                              />
+                              <span>Drop Shadow</span>
+                            </span>
+                            <input
+                              type="range"
+                              min={0}
+                              max={44}
+                              value={activeLayer.effects.dropShadow.blur}
+                              onChange={(e) =>
+                                onUpdateLayer(activeLayer.id, {
+                                  effects: {
+                                    ...activeLayer.effects,
+                                    dropShadow: { ...activeLayer.effects.dropShadow, blur: Number(e.target.value), enabled: true },
+                                  },
+                                })
+                              }
+                              className="w-28 ps-slider"
+                            />
+                          </label>
+                          <label className="flex items-center justify-between gap-2">
+                            <span className="flex items-center gap-2">
+                              <input
+                                type="checkbox"
+                                checked={activeLayer.effects.outerGlow.enabled}
+                                onChange={(e) =>
+                                  onUpdateLayer(activeLayer.id, {
+                                    effects: {
+                                      ...activeLayer.effects,
+                                      outerGlow: { ...activeLayer.effects.outerGlow, enabled: e.target.checked },
+                                    },
+                                  })
+                                }
+                              />
+                              <span>Outer Glow</span>
+                            </span>
+                            <input
+                              type="color"
+                              value={activeLayer.effects.outerGlow.color}
+                              onChange={(e) =>
+                                onUpdateLayer(activeLayer.id, {
+                                  effects: {
+                                    ...activeLayer.effects,
+                                    outerGlow: { ...activeLayer.effects.outerGlow, color: e.target.value, enabled: true },
+                                  },
+                                })
+                              }
+                              className="w-7 h-7 rounded bg-transparent"
+                            />
+                          </label>
+                          <label className="flex items-center justify-between gap-2">
+                            <span className="flex items-center gap-2">
+                              <input
+                                type="checkbox"
+                                checked={activeLayer.effects.stroke.enabled}
+                                onChange={(e) =>
+                                  onUpdateLayer(activeLayer.id, {
+                                    effects: {
+                                      ...activeLayer.effects,
+                                      stroke: { ...activeLayer.effects.stroke, enabled: e.target.checked },
+                                    },
+                                  })
+                                }
+                              />
+                              <span>Layer Stroke</span>
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <input
+                                type="color"
+                                value={activeLayer.effects.stroke.color}
+                                onChange={(e) =>
+                                  onUpdateLayer(activeLayer.id, {
+                                    effects: {
+                                      ...activeLayer.effects,
+                                      stroke: { ...activeLayer.effects.stroke, color: e.target.value, enabled: true },
+                                    },
+                                  })
+                                }
+                                className="w-7 h-7 rounded bg-transparent"
+                              />
+                              <input
+                                type="range"
+                                min={1}
+                                max={20}
+                                value={activeLayer.effects.stroke.width}
+                                onChange={(e) =>
+                                  onUpdateLayer(activeLayer.id, {
+                                    effects: {
+                                      ...activeLayer.effects,
+                                      stroke: { ...activeLayer.effects.stroke, width: Number(e.target.value), enabled: true },
+                                    },
+                                  })
+                                }
+                                className="w-20 ps-slider"
+                              />
+                            </div>
+                          </label>
+                          <label className="flex items-center justify-between gap-2">
+                            <span className="flex items-center gap-2">
+                              <input
+                                type="checkbox"
+                                checked={Boolean(activeLayer.effects.colorOverlay?.enabled)}
+                                onChange={(e) =>
+                                  onUpdateLayer(activeLayer.id, {
+                                    effects: {
+                                      ...activeLayer.effects,
+                                      colorOverlay: {
+                                        color: activeLayer.effects.colorOverlay?.color || '#38bdf8',
+                                        opacity: activeLayer.effects.colorOverlay?.opacity ?? 60,
+                                        enabled: e.target.checked,
+                                      },
+                                    },
+                                  })
+                                }
+                              />
+                              <span>Color Overlay</span>
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <input
+                                type="color"
+                                value={activeLayer.effects.colorOverlay?.color || '#38bdf8'}
+                                onChange={(e) =>
+                                  onUpdateLayer(activeLayer.id, {
+                                    effects: {
+                                      ...activeLayer.effects,
+                                      colorOverlay: {
+                                        color: e.target.value,
+                                        opacity: activeLayer.effects.colorOverlay?.opacity ?? 60,
+                                        enabled: true,
+                                      },
+                                    },
+                                  })
+                                }
+                                className="w-7 h-7 rounded bg-transparent"
+                              />
+                              <input
+                                type="range"
+                                min={5}
+                                max={100}
+                                value={activeLayer.effects.colorOverlay?.opacity ?? 60}
+                                onChange={(e) =>
+                                  onUpdateLayer(activeLayer.id, {
+                                    effects: {
+                                      ...activeLayer.effects,
+                                      colorOverlay: {
+                                        color: activeLayer.effects.colorOverlay?.color || '#38bdf8',
+                                        opacity: Number(e.target.value),
+                                        enabled: true,
+                                      },
+                                    },
+                                  })
+                                }
+                                className="w-20 ps-slider"
+                              />
+                            </div>
+                          </label>
+                        </div>
+                      )}
+
+                      {/* Live Gradient Map presets when a Gradient Map adjustment layer is selected */}
+                      {activeLayer.type === 'adjustment' && activeLayer.adjustment?.kind === 'gradient-map' && (
+                        <div className="pt-2 border-t border-[var(--ps-border)] grid grid-cols-3 gap-1.5">
+                          {GRADIENT_MAP_PRESETS.map((p) => (
+                            <button
+                              key={p.id}
+                              type="button"
+                              onClick={() =>
+                                onUpdateLayer(activeLayer.id, {
+                                  adjustment: {
+                                    ...activeLayer.adjustment!,
+                                    gradientShadow: p.shadow,
+                                    gradientMidtone: p.midtone,
+                                    gradientHighlight: p.highlight,
+                                  },
+                                })
+                              }
+                              className="p-1.5 rounded-xl bg-[var(--ps-bg-control)] text-left cursor-pointer"
+                            >
+                              <div
+                                className="h-3 rounded mb-1"
+                                style={{ background: `linear-gradient(90deg, ${p.shadow}, ${p.midtone}, ${p.highlight})` }}
+                              />
+                              <div className="text-[10px] truncate">{p.name}</div>
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -1392,6 +2032,63 @@ export const MobileWorkspace: React.FC<MobileWorkspaceProps> = ({
               {/* MORE / FILE & WORKSPACE SHEET (Cleanly organized; all Settings live in Studio Settings) */}
               {sheet === 'more' && (
                 <div className="space-y-3">
+                  {/* Open Document Tabs Switcher */}
+                  {docTabs.length > 0 && onSelectDocTab && (
+                    <div className="p-3 rounded-2xl bg-[var(--ps-bg-app)] border border-[var(--ps-border)] space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                          Open Documents ({docTabs.length})
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSheet('none');
+                            onOpenNewDoc();
+                          }}
+                          className="px-2 py-0.5 rounded-lg bg-[var(--ps-accent)] text-white text-[10.5px] font-semibold cursor-pointer"
+                        >
+                          + New Tab
+                        </button>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {docTabs.map((tab) => {
+                          const isCur = tab.id === activeTabId;
+                          return (
+                            <div
+                              key={tab.id}
+                              className={`flex items-center gap-1 pl-2.5 pr-1 py-1 rounded-xl border text-[11px] ${
+                                isCur
+                                  ? 'bg-[var(--ps-accent-soft)] border-[var(--ps-accent)] text-white font-semibold'
+                                  : 'bg-[var(--ps-bg-control)] border-[var(--ps-border-subtle)] text-[var(--ps-text-muted)]'
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onSelectDocTab(tab.id);
+                                  setSheet('none');
+                                }}
+                                className="max-w-[120px] truncate cursor-pointer"
+                              >
+                                {tab.name}
+                              </button>
+                              {onCloseDocTab && (
+                                <button
+                                  type="button"
+                                  aria-label={`Close ${tab.name}`}
+                                  onClick={() => onCloseDocTab(tab.id)}
+                                  className="w-5 h-5 rounded-lg hover:bg-rose-600/80 flex items-center justify-center cursor-pointer"
+                                >
+                                  <X className="w-3 h-3" />
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
@@ -1411,7 +2108,7 @@ export const MobileWorkspace: React.FC<MobileWorkspaceProps> = ({
                       }}
                       className="min-h-[48px] px-3 rounded-xl bg-[var(--ps-bg-control)] border border-[var(--ps-border-subtle)] text-[12px] font-medium flex items-center gap-2 cursor-pointer"
                     >
-                      <Plus className="w-4 h-4 text-[var(--ps-accent-bright)]" /> New Canvas
+                      <Plus className="w-4 h-4 text-[var(--ps-accent-bright)]" /> New Tab
                     </button>
                     <button
                       type="button"
@@ -1433,6 +2130,30 @@ export const MobileWorkspace: React.FC<MobileWorkspaceProps> = ({
                     >
                       <Users className="w-4 h-4 text-[var(--ps-accent-bright)]" /> Shared Room
                     </button>
+                    {onQuickExportPng && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSheet('none');
+                          onQuickExportPng();
+                        }}
+                        className="min-h-[44px] px-3 rounded-xl bg-[var(--ps-bg-control)] border border-[var(--ps-border-subtle)] text-[11.5px] font-medium flex items-center gap-2 cursor-pointer"
+                      >
+                        <Download className="w-4 h-4 text-emerald-400" /> Quick PNG
+                      </button>
+                    )}
+                    {onOpenActionsModal && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSheet('none');
+                          onOpenActionsModal();
+                        }}
+                        className="min-h-[44px] px-3 rounded-xl bg-[var(--ps-bg-control)] border border-[var(--ps-border-subtle)] text-[11.5px] font-medium flex items-center gap-2 cursor-pointer"
+                      >
+                        <Sparkles className="w-4 h-4 text-amber-400" /> Actions
+                      </button>
+                    )}
                   </div>
 
                   {/* Quick View & Ergonomic Handedness Toggles */}
@@ -1481,6 +2202,112 @@ export const MobileWorkspace: React.FC<MobileWorkspaceProps> = ({
                     </div>
                   </div>
 
+                  {/* Photoshop Mobile Quick Actions Sheet */}
+                  <div className="p-3 rounded-2xl bg-[var(--ps-bg-app)] border border-[var(--ps-border)] space-y-2">
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                      Photoshop Quick Actions
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {onRemoveBackground && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSheet('none');
+                            onRemoveBackground();
+                          }}
+                          className="min-h-[44px] px-2.5 rounded-xl bg-[var(--ps-accent)] text-white text-[11px] font-semibold text-left cursor-pointer"
+                        >
+                          Remove Background
+                        </button>
+                      )}
+                      {onSelectSubject && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSheet('none');
+                            onSelectSubject();
+                          }}
+                          className="min-h-[44px] px-2.5 rounded-xl bg-[var(--ps-bg-control)] border border-[var(--ps-border-subtle)] text-[11px] font-medium text-left cursor-pointer"
+                        >
+                          Select Subject
+                        </button>
+                      )}
+                      {onOpenColorRange && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSheet('none');
+                            onOpenColorRange();
+                          }}
+                          className="min-h-[44px] px-2.5 rounded-xl bg-[var(--ps-bg-control)] border border-[var(--ps-border-subtle)] text-[11px] font-medium text-left cursor-pointer"
+                        >
+                          Color Range / Mask BG
+                        </button>
+                      )}
+                      {onTrimTransparent && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSheet('none');
+                            onTrimTransparent();
+                          }}
+                          className="min-h-[44px] px-2.5 rounded-xl bg-[var(--ps-bg-control)] border border-[var(--ps-border-subtle)] text-[11px] font-medium text-left cursor-pointer"
+                        >
+                          Trim Transparent
+                        </button>
+                      )}
+                      {onToggleReferenceWindow && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSheet('none');
+                            onToggleReferenceWindow();
+                          }}
+                          className="min-h-[44px] px-2.5 rounded-xl bg-[var(--ps-bg-control)] border border-[var(--ps-border-subtle)] text-[11px] font-medium text-left cursor-pointer"
+                        >
+                          Reference Photo Window
+                        </button>
+                      )}
+                      {onOpenTimelapse && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSheet('none');
+                            onOpenTimelapse();
+                          }}
+                          className="min-h-[44px] px-2.5 rounded-xl bg-[var(--ps-bg-control)] border border-[var(--ps-border-subtle)] text-[11px] font-medium text-left cursor-pointer"
+                        >
+                          Time-Lapse Replay
+                        </button>
+                      )}
+                      {onChangeCompositionGuide && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const idx = COMPOSITION_GUIDE_OPTIONS.findIndex((g) => g.id === compositionGuide);
+                            const next = COMPOSITION_GUIDE_OPTIONS[(idx + 1) % COMPOSITION_GUIDE_OPTIONS.length];
+                            onChangeCompositionGuide(next.id);
+                          }}
+                          className="min-h-[44px] px-2.5 rounded-xl bg-[var(--ps-bg-control)] border border-[var(--ps-border-subtle)] text-[11px] font-medium text-left cursor-pointer truncate"
+                        >
+                          Guide: {COMPOSITION_GUIDE_OPTIONS.find((g) => g.id === compositionGuide)?.label || 'Off'}
+                        </button>
+                      )}
+                      {onFlattenImage && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSheet('none');
+                            onFlattenImage();
+                          }}
+                          className="min-h-[44px] px-2.5 rounded-xl bg-[var(--ps-bg-control)] border border-[var(--ps-border-subtle)] text-[11px] font-medium text-left cursor-pointer"
+                        >
+                          Flatten Image
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
                   {/* Unified Studio Settings Entry Point */}
                   <button
                     type="button"
@@ -1493,13 +2320,13 @@ export const MobileWorkspace: React.FC<MobileWorkspaceProps> = ({
                   >
                     <span className="flex items-center gap-2">
                       <Settings className="w-4 h-4 text-[var(--ps-accent-bright)]" />
-                      <span>Studio Settings (Themes, Cursors, Stylus, RAM)</span>
+                      <span>Studio Settings (GPU, Themes, Stylus, RAM)</span>
                     </span>
                     <ArrowLeftRight className="w-3.5 h-3.5 text-[var(--ps-text-muted)]" />
                   </button>
 
                   <p className="text-[11px] text-[var(--ps-text-muted)] px-1">
-                    Gestures: 2-finger pinch zoom/pan · 2-finger tap Undo · 3-finger tap Redo · Drag &amp; drop photos directly onto canvas.
+                    Gestures: 2-finger pinch zoom/pan (or scale+rotate in Transform) · 2-finger tap Undo · 3-finger tap Redo · Drop photos onto canvas.
                   </p>
 
                   {onSwitchToDesktopLayout && (
