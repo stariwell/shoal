@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ClipboardPaste,
   Contrast,
   Copy,
   CornerDownRight,
@@ -24,16 +25,21 @@ import {
   ImagePlus,
   Layers as LayersIcon,
   Lock,
+  Maximize2,
   Merge,
   MessageSquare,
+  Minimize2,
   Monitor,
   MoreHorizontal,
   Paintbrush,
+  Pin,
+  PinOff,
   Pipette,
   Play,
   Plus,
   Redo2,
   RotateCcw,
+  Scissors,
   Send,
   Settings,
   Sliders,
@@ -95,6 +101,12 @@ import {
   COMPOSITION_GUIDE_OPTIONS,
   type CompositionGuideType,
 } from '../engine/studioProFeatures';
+import {
+  DEFAULT_TABLET_SETTINGS,
+  type ApplePencilDoubleTapAction,
+  type PressureCurve,
+  type TabletSettings,
+} from '../engine/tablet';
 
 type ProcreatePopover =
   | 'none'
@@ -481,6 +493,20 @@ export interface MobileWorkspaceProps {
   threeFingerRedo?: boolean;
   onToggleTwoFingerUndo?: () => void;
   onToggleThreeFingerRedo?: () => void;
+  tabletSettings?: TabletSettings;
+  onChangeTabletSettings?: (patch: Partial<TabletSettings>) => void;
+  liveStylusInfo?: {
+    active: boolean;
+    pressure: number;
+    tiltX: number;
+    tiltY: number;
+    pointerType: string;
+  };
+  onCopyLayerOrSelection?: () => void;
+  onCutLayerOrSelection?: () => void;
+  onCopyAllCanvas?: () => void;
+  onCutAndPaste?: () => void;
+  onPasteClipboard?: () => void;
 }
 
 export const MobileWorkspace: React.FC<MobileWorkspaceProps> = ({
@@ -625,6 +651,14 @@ export const MobileWorkspace: React.FC<MobileWorkspaceProps> = ({
   threeFingerRedo = true,
   onToggleTwoFingerUndo,
   onToggleThreeFingerRedo,
+  tabletSettings = DEFAULT_TABLET_SETTINGS,
+  onChangeTabletSettings,
+  liveStylusInfo,
+  onCopyLayerOrSelection,
+  onCutLayerOrSelection,
+  onCopyAllCanvas,
+  onCutAndPaste,
+  onPasteClipboard,
 }) => {
   const isPhone = deviceFormFactor === 'phone';
   const [popover, setPopover] = useState<ProcreatePopover>('none');
@@ -639,7 +673,16 @@ export const MobileWorkspace: React.FC<MobileWorkspaceProps> = ({
   const [renamingVal, setRenamingVal] = useState('');
   const [ownerFilter, setOwnerFilter] = useState<'all' | string>('all');
   const [showAllToolsDrawer, setShowAllToolsDrawer] = useState(false);
-  const [rightHanded, setRightHanded] = useState(false);
+  const [rightHanded, setRightHanded] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('shoal:procreate-right-handed') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [fullScreenCanvas, setFullScreenCanvas] = useState(false);
+  const [copyPasteMenuOpen, setCopyPasteMenuOpen] = useState(false);
+  const [colorDetached, setColorDetached] = useState(false);
   const [chatDraft, setChatDraft] = useState('');
   const [recentColors, setRecentColors] = useState<string[]>(() => [fgColor, bgColor, '#ef4444', '#f59e0b', '#22c55e', '#3b82f6', '#a855f7', '#ec4899', '#ffffff', '#111111']);
   const [colorDropDrag, setColorDropDrag] = useState<{
@@ -650,6 +693,46 @@ export const MobileWorkspace: React.FC<MobileWorkspaceProps> = ({
     y: number;
     moved: boolean;
   } | null>(null);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('shoal:procreate-right-handed', rightHanded ? '1' : '0');
+    } catch {
+      // ignore storage quota
+    }
+  }, [rightHanded]);
+
+  const actionsRef = useRef({ onClearLayer });
+  actionsRef.current = { onClearLayer };
+
+  useEffect(() => {
+    const onFullScreen = () => {
+      setPopover('none');
+      setCopyPasteMenuOpen(false);
+      setFullScreenCanvas((v) => !v);
+    };
+    const onCopyPaste = () => {
+      setPopover('none');
+      setCopyPasteMenuOpen(true);
+    };
+    const onQuickMenu = () => {
+      setCopyPasteMenuOpen(false);
+      setPopover((cur) => (cur === 'quickmenu' ? 'none' : 'quickmenu'));
+    };
+    const onScrubClear = () => {
+      actionsRef.current.onClearLayer();
+    };
+    window.addEventListener('shoal:procreate-fullscreen', onFullScreen);
+    window.addEventListener('shoal:procreate-copypaste', onCopyPaste);
+    window.addEventListener('shoal:procreate-quickmenu', onQuickMenu);
+    window.addEventListener('shoal:procreate-clear-layer', onScrubClear);
+    return () => {
+      window.removeEventListener('shoal:procreate-fullscreen', onFullScreen);
+      window.removeEventListener('shoal:procreate-copypaste', onCopyPaste);
+      window.removeEventListener('shoal:procreate-quickmenu', onQuickMenu);
+      window.removeEventListener('shoal:procreate-clear-layer', onScrubClear);
+    };
+  }, []);
 
   const canvasHostRef = useRef<HTMLDivElement>(null);
   const [dropActive, setDropActive] = useState(false);
@@ -729,7 +812,14 @@ export const MobileWorkspace: React.FC<MobileWorkspaceProps> = ({
         if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
           const rect = canvasHostRef.current?.getBoundingClientRect();
           const zone = rect
-            ? resolveDropZoneFromGeometry(e.clientX, e.clientY, rect, null)
+            ? resolveDropZoneFromGeometry({
+                clientX: e.clientX,
+                clientY: e.clientY,
+                artboardRect: rect,
+                hasActiveDocument: true,
+                onTabStrip: false,
+                altKey: e.altKey,
+              })
             : 'place-layer';
           onDropFiles(e.dataTransfer.files, zone);
         }
@@ -737,6 +827,7 @@ export const MobileWorkspace: React.FC<MobileWorkspaceProps> = ({
       className="h-[100dvh] w-screen flex flex-col overflow-hidden bg-[#0e0e10] text-zinc-100 select-none"
     >
       {/* ===================== PROCREATE TOP NAVIGATION BAR ===================== */}
+      {!fullScreenCanvas && (
       <header
         data-testid="procreate-top-bar"
         className={`${
@@ -1027,18 +1118,38 @@ export const MobileWorkspace: React.FC<MobileWorkspaceProps> = ({
           />
         </div>
       </header>
+      )}
 
       {/* ===================== FULL-BLEED LIVE CANVAS STAGE ===================== */}
       <div
         ref={canvasHostRef}
         onPointerDown={() => {
-          if (popover !== 'none') setPopover('none');
+          if (popover !== 'none' && !(popover === 'color' && colorDetached)) {
+            setPopover('none');
+          }
+          if (copyPasteMenuOpen) {
+            setCopyPasteMenuOpen(false);
+          }
         }}
         className="flex-1 relative min-h-0 overflow-hidden bg-[#0e0e10]"
       >
         {children}
 
+        {/* Minimal Exit Pill during 4-Finger Full-Screen Canvas Mode */}
+        {fullScreenCanvas && (
+          <button
+            type="button"
+            data-testid="procreate-exit-fullscreen-btn"
+            onClick={() => setFullScreenCanvas(false)}
+            className="absolute top-3 right-3 z-40 px-3 py-1.5 rounded-full bg-[#1c1c1e]/82 backdrop-blur-xl border border-white/15 text-[11px] font-medium text-zinc-200 flex items-center gap-1.5 shadow-xl cursor-pointer hover:bg-[#2c2c2e]"
+          >
+            <Minimize2 className="w-3.5 h-3.5 text-[#2e95ff]" />
+            <span>Exit Full Screen</span>
+          </button>
+        )}
+
         {/* PROCREATE VERTICAL SIDEBAR (Size · Modify □ · Opacity · Undo · Redo) */}
+        {!fullScreenCanvas && (
         <aside
           data-testid="procreate-sidebar"
           onPointerDown={(e) => e.stopPropagation()}
@@ -1113,6 +1224,96 @@ export const MobileWorkspace: React.FC<MobileWorkspaceProps> = ({
             <Redo2 className="w-[18px] h-[18px]" />
           </button>
         </aside>
+        )}
+
+        {/* 1:1 Procreate 3-Finger Swipe Copy & Paste Floating Action Menu */}
+        {copyPasteMenuOpen && (
+          <div
+            data-testid="procreate-copypaste-menu"
+            onPointerDown={(e) => e.stopPropagation()}
+            className="fixed left-1/2 top-16 -translate-x-1/2 z-50 w-[320px] max-w-[92vw] rounded-2xl bg-[#1c1c1e]/95 backdrop-blur-2xl border border-white/15 shadow-[0_20px_60px_rgba(0,0,0,0.85)] overflow-hidden"
+          >
+            <div className="px-4 py-2 border-b border-white/10 flex items-center justify-between">
+              <span className="text-[13px] font-bold">Copy &amp; Paste</span>
+              <button
+                type="button"
+                aria-label="Close Copy & Paste menu"
+                onClick={() => setCopyPasteMenuOpen(false)}
+                className="p-1 rounded-lg text-zinc-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-2 grid grid-cols-3 gap-1.5 text-[11.5px] font-medium">
+              <button
+                type="button"
+                onClick={() => {
+                  onCutLayerOrSelection?.();
+                  setCopyPasteMenuOpen(false);
+                }}
+                className="py-2.5 px-2 rounded-xl bg-white/[0.07] hover:bg-[#2e95ff] flex flex-col items-center gap-1 cursor-pointer transition-colors"
+              >
+                <Scissors className="w-4 h-4" />
+                <span>Cut</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onCopyLayerOrSelection?.();
+                  setCopyPasteMenuOpen(false);
+                }}
+                className="py-2.5 px-2 rounded-xl bg-white/[0.07] hover:bg-[#2e95ff] flex flex-col items-center gap-1 cursor-pointer transition-colors"
+              >
+                <Copy className="w-4 h-4" />
+                <span>Copy</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onCopyAllCanvas?.();
+                  setCopyPasteMenuOpen(false);
+                }}
+                className="py-2.5 px-2 rounded-xl bg-white/[0.07] hover:bg-[#2e95ff] flex flex-col items-center gap-1 cursor-pointer transition-colors"
+              >
+                <LayersIcon className="w-4 h-4" />
+                <span>Copy All</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onDuplicateLayer();
+                  setCopyPasteMenuOpen(false);
+                }}
+                className="py-2.5 px-2 rounded-xl bg-white/[0.07] hover:bg-[#2e95ff] flex flex-col items-center gap-1 cursor-pointer transition-colors"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Duplicate</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onCutAndPaste?.();
+                  setCopyPasteMenuOpen(false);
+                }}
+                className="py-2.5 px-2 rounded-xl bg-white/[0.07] hover:bg-[#2e95ff] flex flex-col items-center gap-1 cursor-pointer transition-colors"
+              >
+                <Scissors className="w-4 h-4 text-[#60b0ff]" />
+                <span>Cut &amp; Paste</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onPasteClipboard?.();
+                  setCopyPasteMenuOpen(false);
+                }}
+                className="py-2.5 px-2 rounded-xl bg-white/[0.07] hover:bg-[#2e95ff] flex flex-col items-center gap-1 cursor-pointer transition-colors"
+              >
+                <ClipboardPaste className="w-4 h-4" />
+                <span>Paste</span>
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Live Floating ColorDrop Orb while dragging top-right Color Circle */}
         {colorDropDrag?.moved && (
@@ -1889,6 +2090,114 @@ export const MobileWorkspace: React.FC<MobileWorkspaceProps> = ({
                     <span className="w-4 h-4 rounded-full bg-white" />
                   </span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPopover('none');
+                    setFullScreenCanvas(true);
+                  }}
+                  className="w-full px-3 py-2 rounded-xl bg-white/[0.06] hover:bg-white/10 flex items-center justify-between cursor-pointer"
+                >
+                  <span className="flex items-center gap-2">
+                    <Maximize2 className="w-3.5 h-3.5 text-[#2e95ff]" /> Full-Screen Canvas
+                  </span>
+                  <span className="text-[10.5px] text-zinc-400">4-Finger Tap</span>
+                </button>
+
+                {/* Apple Pencil Pro & Touch Mode Controls */}
+                {onChangeTabletSettings && (
+                  <div className="p-2.5 rounded-xl bg-white/[0.05] space-y-2 border border-white/[0.06]">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10.5px] font-semibold uppercase tracking-wider text-zinc-400">
+                        Apple Pencil
+                      </span>
+                      {liveStylusInfo?.pointerType === 'pen' && (
+                        <span className="text-[10px] font-mono-num text-[#60b0ff]">
+                          Tilt {Math.round(Math.hypot(liveStylusInfo.tiltX, liveStylusInfo.tiltY))}°
+                        </span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      data-testid="procreate-apple-pencil-only-toggle"
+                      onClick={() => onChangeTabletSettings({ applePencilOnly: !tabletSettings.applePencilOnly })}
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/10 flex items-center justify-between text-[12px] cursor-pointer"
+                    >
+                      <span>Apple Pencil Only (Touch Pans)</span>
+                      <span className={`w-8 h-4 rounded-full transition-colors flex items-center px-0.5 ${tabletSettings.applePencilOnly ? 'bg-[#2e95ff] justify-end' : 'bg-white/20 justify-start'}`}>
+                        <span className="w-3 h-3 rounded-full bg-white" />
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onChangeTabletSettings({ tiltShading: tabletSettings.tiltShading === false })}
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/10 flex items-center justify-between text-[12px] cursor-pointer"
+                    >
+                      <span>Broad-Side Tilt Shading</span>
+                      <span className={`w-8 h-4 rounded-full transition-colors flex items-center px-0.5 ${tabletSettings.tiltShading !== false ? 'bg-[#2e95ff] justify-end' : 'bg-white/20 justify-start'}`}>
+                        <span className="w-3 h-3 rounded-full bg-white" />
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onChangeTabletSettings({ applePencilHover: tabletSettings.applePencilHover === false })}
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/10 flex items-center justify-between text-[12px] cursor-pointer"
+                    >
+                      <span>Apple Pencil Hover Preview</span>
+                      <span className={`w-8 h-4 rounded-full transition-colors flex items-center px-0.5 ${tabletSettings.applePencilHover !== false ? 'bg-[#2e95ff] justify-end' : 'bg-white/20 justify-start'}`}>
+                        <span className="w-3 h-3 rounded-full bg-white" />
+                      </span>
+                    </button>
+                    <div className="space-y-1">
+                      <div className="text-[11px] text-zinc-400">Pressure Curve</div>
+                      <div className="grid grid-cols-3 gap-1">
+                        {(['soft', 'linear', 'firm'] as PressureCurve[]).map((curve) => (
+                          <button
+                            key={curve}
+                            type="button"
+                            onClick={() => onChangeTabletSettings({ pressureCurve: curve })}
+                            className={`py-1 rounded-lg text-[11px] capitalize cursor-pointer ${
+                              tabletSettings.pressureCurve === curve
+                                ? 'bg-[#2e95ff] text-white font-semibold'
+                                : 'bg-white/[0.07] text-zinc-300'
+                            }`}
+                          >
+                            {curve}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="space-y-1">
+                      <div className="text-[11px] text-zinc-400">Double-Tap / Pro Squeeze</div>
+                      <div className="grid grid-cols-3 gap-1">
+                        {(
+                          [
+                            ['eraser', 'Eraser'],
+                            ['quickmenu', 'QuickMenu'],
+                            ['eyedropper', 'Eyedrop'],
+                            ['undo', 'Undo'],
+                            ['last-tool', 'Last Tool'],
+                            ['none', 'Off'],
+                          ] as Array<[ApplePencilDoubleTapAction, string]>
+                        ).map(([act, lbl]) => (
+                          <button
+                            key={act}
+                            type="button"
+                            onClick={() => onChangeTabletSettings({ applePencilDoubleTap: act })}
+                            className={`py-1 rounded-lg text-[10.5px] cursor-pointer ${
+                              (tabletSettings.applePencilDoubleTap ?? 'eraser') === act
+                                ? 'bg-[#2e95ff] text-white font-semibold'
+                                : 'bg-white/[0.07] text-zinc-300'
+                            }`}
+                          >
+                            {lbl}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
                 {onToggleQuickShape && (
                   <button
                     type="button"
@@ -1946,7 +2255,11 @@ export const MobileWorkspace: React.FC<MobileWorkspaceProps> = ({
                   onClick={() =>
                     onChangeStudioSettings({
                       mobilePerformanceMode:
-                        studioSettings.mobilePerformanceMode === 'adaptive' ? 'high-fps' : 'adaptive',
+                        studioSettings.mobilePerformanceMode === 'adaptive'
+                          ? 'high'
+                          : studioSettings.mobilePerformanceMode === 'high'
+                            ? 'battery'
+                            : 'adaptive',
                     })
                   }
                   className="w-full px-3 py-2 rounded-xl bg-white/[0.06] hover:bg-white/10 flex items-center justify-between cursor-pointer"
@@ -1987,13 +2300,16 @@ export const MobileWorkspace: React.FC<MobileWorkspaceProps> = ({
 
             {actionsTab === 'help' && (
               <div className="p-2 space-y-2 text-xs text-zinc-300 leading-relaxed">
-                <div className="font-semibold text-white">Procreate Touch Gestures</div>
+                <div className="font-semibold text-white">Procreate Touch &amp; Apple Pencil Gestures</div>
                 <ul className="space-y-1.5 text-zinc-400">
-                  <li>• <strong className="text-zinc-200">2-finger pinch & twist</strong> — Zoom, pan, and rotate canvas</li>
-                  <li>• <strong className="text-zinc-200">2-finger tap</strong> — Instant Undo</li>
-                  <li>• <strong className="text-zinc-200">3-finger tap</strong> — Instant Redo</li>
+                  <li>• <strong className="text-zinc-200">2-finger pinch &amp; twist</strong> — Zoom, pan, and rotate canvas</li>
+                  <li>• <strong className="text-zinc-200">2-finger tap / 3-finger tap</strong> — Instant Undo / Redo</li>
+                  <li>• <strong className="text-zinc-200">3-finger swipe down</strong> — Copy &amp; Paste floating menu</li>
+                  <li>• <strong className="text-zinc-200">3-finger scrub</strong> — Clear active layer quickly</li>
+                  <li>• <strong className="text-zinc-200">4-finger tap</strong> — Toggle Full-Screen canvas</li>
+                  <li>• <strong className="text-zinc-200">Touch &amp; hold canvas</strong> — Live Two-Tone Eyedropper loupe</li>
                   <li>• <strong className="text-zinc-200">Drag Color Circle</strong> — ColorDrop flood fill directly on canvas</li>
-                  <li>• <strong className="text-zinc-200">Side sliders</strong> — Scrub Brush Size & Opacity live</li>
+                  <li>• <strong className="text-zinc-200">Apple Pencil Pro</strong> — Pressure, tilt shading, hover outline &amp; double-tap</li>
                 </ul>
               </div>
             )}
@@ -2099,6 +2415,17 @@ export const MobileWorkspace: React.FC<MobileWorkspaceProps> = ({
                 className="w-full px-3 py-2.5 rounded-xl hover:bg-white/10 flex items-center justify-between cursor-pointer"
               >
                 <span>Motion Blur</span>
+                <ChevronRight className="w-4 h-4 text-zinc-500" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPopover('none');
+                  onOpenFilter('radial-blur');
+                }}
+                className="w-full px-3 py-2.5 rounded-xl hover:bg-white/10 flex items-center justify-between cursor-pointer"
+              >
+                <span>Perspective Blur</span>
                 <ChevronRight className="w-4 h-4 text-zinc-500" />
               </button>
               <button
@@ -2248,7 +2575,13 @@ export const MobileWorkspace: React.FC<MobileWorkspaceProps> = ({
           className={`${brushPopoverClass} rounded-2xl bg-[#1c1c1e]/96 backdrop-blur-2xl border border-white/12 shadow-[0_20px_60px_rgba(0,0,0,0.75)] flex flex-col overflow-hidden`}
         >
           <div className="px-4 py-2.5 border-b border-white/10 flex items-center justify-between">
-            <span className="text-[15px] font-bold">Brush Library</span>
+            <span className="text-[15px] font-bold">
+              {activeTool === 'smudge'
+                ? 'Smudge Library'
+                : activeTool === 'eraser'
+                  ? 'Eraser Library'
+                  : 'Brush Library'}
+            </span>
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
@@ -3023,10 +3356,20 @@ export const MobileWorkspace: React.FC<MobileWorkspaceProps> = ({
           onPointerDown={(e) => e.stopPropagation()}
           className={`${rightPopoverClass} rounded-2xl bg-[#1c1c1e]/96 backdrop-blur-2xl border border-white/12 shadow-[0_20px_60px_rgba(0,0,0,0.75)] flex flex-col overflow-hidden`}
         >
-          {/* Procreate Color Header with Split Previous | Current Pill */}
+          {/* Procreate Color Header with Split Previous | Current Pill + Detach Pin */}
           <div className="px-4 py-2.5 border-b border-white/10 flex items-center justify-between">
             <span className="text-[15px] font-bold">Colors</span>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                title={colorDetached ? 'Auto-hide when painting' : 'Pin Color Companion open while painting'}
+                onClick={() => setColorDetached((v) => !v)}
+                className={`p-1.5 rounded-lg cursor-pointer transition-colors ${
+                  colorDetached ? 'bg-[#2e95ff] text-white' : 'text-zinc-400 hover:text-white hover:bg-white/10'
+                }`}
+              >
+                {colorDetached ? <Pin className="w-3.5 h-3.5" /> : <PinOff className="w-3.5 h-3.5" />}
+              </button>
               <button
                 type="button"
                 title="Tap to swap Current and Previous color"
@@ -3039,7 +3382,10 @@ export const MobileWorkspace: React.FC<MobileWorkspaceProps> = ({
               <button
                 type="button"
                 aria-label="Close Colors"
-                onClick={() => setPopover('none')}
+                onClick={() => {
+                  setColorDetached(false);
+                  setPopover('none');
+                }}
                 className="p-1 rounded-lg text-zinc-400 hover:text-white cursor-pointer"
               >
                 <X className="w-4 h-4" />

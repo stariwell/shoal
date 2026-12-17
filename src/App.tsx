@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AdjustmentKind,
   AuthUser,
@@ -94,7 +94,7 @@ import {
   trimHistoryPoolToBudget,
   type HistoryMemoryEntry,
 } from './engine/memoryEngine';
-import { exportDocumentToPsd, importPsdFromBuffer } from './engine/psd';
+// PSD engine (ag-psd) is dynamically imported on demand to keep initial studio bundle lightweight.
 import {
   ACCEPTED_IMPORT_EXTENSIONS,
   EXPORT_FORMAT_META,
@@ -175,20 +175,27 @@ import { CanvasViewport, type CanvasGuide, type DocumentTabSummary } from './com
 import { RightPanels } from './components/RightPanels';
 import { DEFAULT_FILTER_PARAMS, FilterModal, runFilterOnPixels } from './components/FilterModal';
 import type { FilterParams } from './components/FilterModal';
-import { CameraRawModal } from './components/CameraRawModal';
-import { CurvesModal } from './components/CurvesModal';
-import { LiquifyModal } from './components/LiquifyModal';
-import { ResizeModal } from './components/ResizeModal';
 import type { AnchorPosition } from './components/ResizeModal';
 import { ContextMenu } from './components/ContextMenu';
 import type { ContextMenuItem, ContextMenuState } from './components/ContextMenu';
-import { VectorTraceModal } from './components/VectorTraceModal';
-import { BrushStudioModal } from './components/BrushStudioModal';
-import { CommandPaletteModal, type CommandPaletteItem } from './components/CommandPaletteModal';
-import { MobileWorkspace } from './components/MobileWorkspace';
-import { PaperSurfaceModal } from './components/PaperSurfaceModal';
-import { McpSettingsModal } from './components/McpSettingsModal';
+import type { CommandPaletteItem } from './components/CommandPaletteModal';
+const MobileWorkspace = lazy(() => import('./components/MobileWorkspace').then((m) => ({ default: m.MobileWorkspace })));
 import { SmartCoachBanner } from './components/SmartCoachBanner';
+
+const CameraRawModal = lazy(() => import('./components/CameraRawModal').then((m) => ({ default: m.CameraRawModal })));
+const CurvesModal = lazy(() => import('./components/CurvesModal').then((m) => ({ default: m.CurvesModal })));
+const LiquifyModal = lazy(() => import('./components/LiquifyModal').then((m) => ({ default: m.LiquifyModal })));
+const ResizeModal = lazy(() => import('./components/ResizeModal').then((m) => ({ default: m.ResizeModal })));
+const VectorTraceModal = lazy(() => import('./components/VectorTraceModal').then((m) => ({ default: m.VectorTraceModal })));
+const BrushStudioModal = lazy(() => import('./components/BrushStudioModal').then((m) => ({ default: m.BrushStudioModal })));
+const CommandPaletteModal = lazy(() => import('./components/CommandPaletteModal').then((m) => ({ default: m.CommandPaletteModal })));
+const PaperSurfaceModal = lazy(() => import('./components/PaperSurfaceModal').then((m) => ({ default: m.PaperSurfaceModal })));
+const McpSettingsModal = lazy(() => import('./components/McpSettingsModal').then((m) => ({ default: m.McpSettingsModal })));
+const LayerStylesModal = lazy(() => import('./components/LayerStylesModal').then((m) => ({ default: m.LayerStylesModal })));
+const FilterGalleryModal = lazy(() => import('./components/FilterGalleryModal').then((m) => ({ default: m.FilterGalleryModal })));
+const AnimationTimeline = lazy(() => import('./components/AnimationTimeline').then((m) => ({ default: m.AnimationTimeline })));
+const RiggingPanel = lazy(() => import('./components/RiggingPanel').then((m) => ({ default: m.RiggingPanel })));
+const RiggingOverlay = lazy(() => import('./components/RiggingOverlay').then((m) => ({ default: m.RiggingOverlay })));
 import { useMcpBridge } from './hooks/useMcpBridge';
 import type {
   McpBridgeCommand,
@@ -257,11 +264,7 @@ import {
   readAutosaveSession,
   writeAutosaveSession,
 } from './engine/autosaveEngine';
-import { LayerStylesModal } from './components/LayerStylesModal';
-import { FilterGalleryModal } from './components/FilterGalleryModal';
-import { AnimationTimeline } from './components/AnimationTimeline';
-import { RiggingPanel } from './components/RiggingPanel';
-import { RiggingOverlay } from './components/RiggingOverlay';
+// LayerStylesModal, FilterGalleryModal, AnimationTimeline, RiggingPanel, RiggingOverlay are lazy-loaded above.
 import {
   loadSavedSharedWorkspaces,
   persistSavedSharedWorkspaces,
@@ -1631,7 +1634,7 @@ export function App() {
         };
 
         // Fast synchronous path for empty raster layers so rapid concurrent strokes never wait on image decode
-        if (rawLayer.type === 'raster' && !rawLayer.imageDataUrl && !rawLayer.maskDataUrl) {
+        if (rawLayer.type === 'raster' && !rawLayer.dataUrl && !rawLayer.maskDataUrl) {
           const syncLayer: Layer = {
             id: rawLayer.id,
             name: rawLayer.name,
@@ -1641,6 +1644,8 @@ export function App() {
             positionLocked: rawLayer.positionLocked ?? false,
             alphaLock: rawLayer.alphaLock ?? false,
             clippingMask: rawLayer.clippingMask ?? false,
+            isReference: rawLayer.isReference ?? false,
+            drawingAssisted: rawLayer.drawingAssisted ?? false,
             colorTag: rawLayer.colorTag,
             opacity: rawLayer.opacity ?? 100,
             fillOpacity: rawLayer.fillOpacity ?? 100,
@@ -2414,7 +2419,9 @@ export function App() {
         if (patch.adjustment !== undefined) safePatch.adjustment = patch.adjustment;
         if (patch.effects !== undefined) safePatch.effects = patch.effects;
         if (patch.blendIf !== undefined) safePatch.blendIf = patch.blendIf;
-        if (patch.smartFilters !== undefined) safePatch.smartFilters = patch.smartFilters;
+        if (patch.smartObject !== undefined) safePatch.smartObject = patch.smartObject;
+        if (patch.isReference !== undefined) safePatch.isReference = patch.isReference;
+        if (patch.drawingAssisted !== undefined) safePatch.drawingAssisted = patch.drawingAssisted;
         if (patch.ownerId !== undefined) safePatch.ownerId = patch.ownerId;
         if (patch.ownerName !== undefined) safePatch.ownerName = patch.ownerName;
         if (patch.ownerColor !== undefined) safePatch.ownerColor = patch.ownerColor;
@@ -3250,6 +3257,13 @@ export function App() {
     broadcastLayerUpsert(pasted, 0);
     showToast('Pasted into new layer');
   }, [docWidth, docHeight, getCurrentOwnerMeta, pushHistory, broadcastLayerUpsert, showToast]);
+
+  const handleCutAndPaste = useCallback(() => {
+    handleCopy();
+    clearSelectionOrLayer();
+    handlePaste();
+    showToast('Cut & Pasted to new layer');
+  }, [handleCopy, clearSelectionOrLayer, handlePaste, showToast]);
 
   const duplicateActiveLayer = useCallback(
     (explicitLayerId?: string | unknown) => {
@@ -7335,6 +7349,7 @@ export function App() {
 
       if (format === 'psd') {
         try {
+          const { exportDocumentToPsd } = await import('./engine/psd');
           const blob = exportDocumentToPsd(layersRef.current, docWidth, docHeight, comp);
           triggerDownload(blob, `${docName}.psd`);
           showToast(`Exported layered ${docName}.psd`);
@@ -7528,6 +7543,7 @@ export function App() {
       if (ext === 'psd') {
         try {
           const buf = await file.arrayBuffer();
+          const { importPsdFromBuffer } = await import('./engine/psd');
           const imported = importPsdFromBuffer(buf, file.name);
           imported.layers.forEach((l) => {
             l.thumbnail = generateLayerThumbnail(l, imported.width, imported.height);
@@ -7852,6 +7868,7 @@ export function App() {
         if (ext === 'psd') {
           try {
             const buf = await file.arrayBuffer();
+            const { importPsdFromBuffer } = await import('./engine/psd');
             const imported = importPsdFromBuffer(buf, file.name);
             for (const l of imported.layers) {
               const placed = createPlacedBitmapLayer(l.name, l.canvas, l.canvas.width, l.canvas.height);
@@ -9632,17 +9649,23 @@ export function App() {
         showToast('Select Contents requires a raster layer');
         return;
       }
-      const bounds = findOpaqueContentBounds(target.canvas);
+      const ctx = target.canvas.getContext('2d', { willReadFrequently: true });
+      if (!ctx) {
+        showToast('Unable to read layer pixels');
+        return;
+      }
+      const img = ctx.getImageData(0, 0, target.canvas.width, target.canvas.height);
+      const bounds = findOpaqueContentBounds(img.data, target.canvas.width, target.canvas.height);
       if (!bounds) {
         showToast('Layer has no opaque pixels to select');
         return;
       }
       setSelection({
         type: 'rect',
-        x: Math.max(0, Math.round(target.x + bounds.x)),
-        y: Math.max(0, Math.round(target.y + bounds.y)),
-        width: Math.max(1, Math.round(bounds.width)),
-        height: Math.max(1, Math.round(bounds.height)),
+        x: Math.max(0, Math.round(target.x + bounds.minX)),
+        y: Math.max(0, Math.round(target.y + bounds.minY)),
+        width: Math.max(1, Math.round(bounds.maxX - bounds.minX + 1)),
+        height: Math.max(1, Math.round(bounds.maxY - bounds.minY + 1)),
       });
       showToast(`Selected contents of "${target.name}"`);
     },
@@ -10078,9 +10101,16 @@ export function App() {
             label,
             updatedAt: Date.now(),
           });
-          drawBrushDab(ctx, p0.x, p0.y, strokeColor, strokeBrush, strokeMode, pts[0].pressure, displayCanvasRef.current, {
+          drawBrushDab(ctx, {
+            x: p0.x,
+            y: p0.y,
+            color: strokeColor,
             bgColor: st.bgColor,
+            brush: strokeBrush,
+            mode: strokeMode,
+            pressure: pts[0].pressure,
             alphaLock: Boolean(target.alphaLock),
+            sampleCanvas: displayCanvasRef.current,
           });
           for (let i = 1; i < pts.length; i++) {
             const from = { x: pts[i - 1].x - target.x, y: pts[i - 1].y - target.y };
@@ -10534,13 +10564,13 @@ export function App() {
           if (typeof args.amount === 'number') {
             params.amount = args.amount;
             params.bloomIntensity = args.amount;
-            params.glitchIntensity = args.amount;
-            params.chromaticShift = Math.max(1, Math.round(args.amount / 8));
+            params.glitchSlice = args.amount;
+            params.glitchShift = Math.max(1, Math.round(args.amount / 6));
+            params.strength = Math.max(1, Math.round(args.amount / 8));
           }
           if (typeof args.radius === 'number') {
             params.radius = args.radius;
-            params.bloomRadius = args.radius;
-            params.halftoneSize = Math.max(2, args.radius);
+            params.cellSize = Math.max(2, args.radius);
           }
           if (typeof args.threshold === 'number') params.bloomThreshold = args.threshold;
           if (typeof args.hue === 'number') params.hue = args.hue;
@@ -10617,7 +10647,20 @@ export function App() {
             sctx.fillRect(0, 0, st.docWidth, st.docHeight);
           }
           const comp = createOffscreenCanvas(st.docWidth, st.docHeight);
-          compositeDocument(comp, layersRef.current, st.docWidth, st.docHeight, undefined, undefined, hiddenOwnerIdSet);
+          compositeDocument(
+            comp,
+            layersRef.current,
+            st.docWidth,
+            st.docHeight,
+            undefined,
+            undefined,
+            null,
+            null,
+            'none',
+            undefined,
+            null,
+            hiddenOwnerIdSet,
+          );
           sctx?.drawImage(comp, 0, 0);
 
           const scale = Math.min(1, maxDim / Math.max(st.docWidth, st.docHeight));
@@ -11139,20 +11182,22 @@ export function App() {
       threeFingerRedo={threeFingerRedo}
       rigOverlayNode={
         activeRig ? (
-          <RiggingOverlay
-            rig={activeRig}
-            rigMode={rigMode}
-            selectedBoneId={selectedBoneId}
-            weightBrushRadius={weightBrushRadius}
-            weightBrushStrength={weightBrushStrength}
-            weightPaintMode={weightPaintMode}
-            showWeightHeatmap={showWeightHeatmap}
-            docWidth={docWidth}
-            docHeight={docHeight}
-            zoom={zoom}
-            onSelectBone={setSelectedBoneId}
-            onUpdateRig={handleUpdateActiveRig}
-          />
+          <Suspense fallback={null}>
+            <RiggingOverlay
+              rig={activeRig}
+              rigMode={rigMode}
+              selectedBoneId={selectedBoneId}
+              weightBrushRadius={weightBrushRadius}
+              weightBrushStrength={weightBrushStrength}
+              weightPaintMode={weightPaintMode}
+              showWeightHeatmap={showWeightHeatmap}
+              docWidth={docWidth}
+              docHeight={docHeight}
+              zoom={zoom}
+              onSelectBone={setSelectedBoneId}
+              onUpdateRig={handleUpdateActiveRig}
+            />
+          </Suspense>
         ) : null
       }
     />
@@ -11201,6 +11246,7 @@ export function App() {
       />
 
       {isMobileLayout ? (
+        <Suspense fallback={null}>
         <MobileWorkspace
           docName={docName}
           zoom={zoom}
@@ -11366,9 +11412,18 @@ export function App() {
           threeFingerRedo={threeFingerRedo}
           onToggleTwoFingerUndo={() => setTwoFingerUndo((v) => !v)}
           onToggleThreeFingerRedo={() => setThreeFingerRedo((v) => !v)}
+          tabletSettings={tabletSettings}
+          onChangeTabletSettings={(patch) => setTabletSettings((t) => ({ ...t, ...patch }))}
+          liveStylusInfo={liveStylusInfo}
+          onCopyLayerOrSelection={handleCopy}
+          onCutLayerOrSelection={handleCut}
+          onCopyAllCanvas={handleCopyMerged}
+          onCutAndPaste={handleCutAndPaste}
+          onPasteClipboard={handlePaste}
         >
           {canvasViewportEl}
         </MobileWorkspace>
+        </Suspense>
       ) : (
         <>
           {/* Top Application Menu Bar */}
@@ -11743,37 +11798,39 @@ export function App() {
                 onReorderSmartFilter={handleReorderSmartFilter}
                 onOpenFilterGallery={() => setShowFilterGalleryModal(true)}
                 riggingPanelNode={
-                  <RiggingPanel
-                    rig={activeRig}
-                    rigMode={rigMode}
-                    selectedBoneId={selectedBoneId}
-                    weightBrushRadius={weightBrushRadius}
-                    weightBrushStrength={weightBrushStrength}
-                    weightPaintMode={weightPaintMode}
-                    showWeightHeatmap={showWeightHeatmap}
-                    tweenSteps={tweenSteps}
-                    onChangeRigMode={(mode) => {
-                      setRigMode(mode);
-                      if (mode === 'weight-paint') setShowWeightHeatmap(true);
-                    }}
-                    onSelectBone={setSelectedBoneId}
-                    onChangeWeightBrushRadius={setWeightBrushRadius}
-                    onChangeWeightBrushStrength={setWeightBrushStrength}
-                    onChangeWeightPaintMode={setWeightPaintMode}
-                    onToggleWeightHeatmap={() => setShowWeightHeatmap((v) => !v)}
-                    onChangeTweenSteps={setTweenSteps}
-                    onAutoRig={handleAutoRigActiveLayer}
-                    onResetPose={handleResetRigPose}
-                    onResetWeights={handleResetRigWeights}
-                    onDeleteSelectedBone={handleDeleteSelectedBone}
-                    onClearRig={handleClearActiveRig}
-                    onRecordKeyframe={handleRecordRigKeyframe}
-                    onBakePoseToFrame={handleBakePoseToFrame}
-                    onGenerateInBetweens={handleGenerateRigInBetweens}
-                    onExportRigJson={handleExportRigJson}
-                    onImportRigJson={() => rigFileInputRef.current?.click()}
-                    onCommitRigToActiveLayer={handleCommitRigToActiveLayer}
-                  />
+                  <Suspense fallback={null}>
+                    <RiggingPanel
+                      rig={activeRig}
+                      rigMode={rigMode}
+                      selectedBoneId={selectedBoneId}
+                      weightBrushRadius={weightBrushRadius}
+                      weightBrushStrength={weightBrushStrength}
+                      weightPaintMode={weightPaintMode}
+                      showWeightHeatmap={showWeightHeatmap}
+                      tweenSteps={tweenSteps}
+                      onChangeRigMode={(mode) => {
+                        setRigMode(mode);
+                        if (mode === 'weight-paint') setShowWeightHeatmap(true);
+                      }}
+                      onSelectBone={setSelectedBoneId}
+                      onChangeWeightBrushRadius={setWeightBrushRadius}
+                      onChangeWeightBrushStrength={setWeightBrushStrength}
+                      onChangeWeightPaintMode={setWeightPaintMode}
+                      onToggleWeightHeatmap={() => setShowWeightHeatmap((v) => !v)}
+                      onChangeTweenSteps={setTweenSteps}
+                      onAutoRig={handleAutoRigActiveLayer}
+                      onResetPose={handleResetRigPose}
+                      onResetWeights={handleResetRigWeights}
+                      onDeleteSelectedBone={handleDeleteSelectedBone}
+                      onClearRig={handleClearActiveRig}
+                      onRecordKeyframe={handleRecordRigKeyframe}
+                      onBakePoseToFrame={handleBakePoseToFrame}
+                      onGenerateInBetweens={handleGenerateRigInBetweens}
+                      onExportRigJson={handleExportRigJson}
+                      onImportRigJson={() => rigFileInputRef.current?.click()}
+                      onCommitRigToActiveLayer={handleCommitRigToActiveLayer}
+                    />
+                  </Suspense>
                 }
               />
             )}
@@ -11781,39 +11838,45 @@ export function App() {
 
           {/* Docked 2D Animation Assist Timeline (Onion Skinning + APNG/GIF/WebM/Atlas/ZIP + Rigging) */}
           {!hideChrome && animation.enabled && (
-            <AnimationTimeline
-              layers={layers}
-              animation={animation}
-              hasActiveRig={Boolean(activeRig)}
-              onChangeAnimation={(patch) => setAnimation((prev) => ({ ...prev, ...patch }))}
-              onSelectFrame={handleSelectAnimationFrame}
-              onAddFrame={handleAddAnimationFrame}
-              onDuplicateFrame={handleDuplicateAnimationFrame}
-              onDeleteFrame={handleDeleteAnimationFrame}
-              onExportGif={handleExportAnimationGif}
-              onExportApng={handleExportAnimationApng}
-              onExportWebm={() => void handleExportAnimationWebm()}
-              onExportSpriteSheet={handleExportAnimationSpriteSheet}
-              onExportPngSequenceZip={handleExportAnimationPngSequenceZip}
-              onImportAnimationMedia={() => animImportInputRef.current?.click()}
-              onOpenRiggingTools={() => {
-                setShowRightPanel(true);
-                setMidTab('rigging');
-                setWorkspaceLayout((w) => expandSection(w, 'inspector-brush'));
-              }}
-              onClose={() => setAnimation((prev) => ({ ...prev, enabled: false, playing: false }))}
-              exporting={exportingAnimation}
-            />
+            <Suspense fallback={null}>
+              <AnimationTimeline
+                layers={layers}
+                animation={animation}
+                hasActiveRig={Boolean(activeRig)}
+                onChangeAnimation={(patch) => setAnimation((prev) => ({ ...prev, ...patch }))}
+                onSelectFrame={handleSelectAnimationFrame}
+                onAddFrame={handleAddAnimationFrame}
+                onDuplicateFrame={handleDuplicateAnimationFrame}
+                onDeleteFrame={handleDeleteAnimationFrame}
+                onExportGif={handleExportAnimationGif}
+                onExportApng={handleExportAnimationApng}
+                onExportWebm={() => void handleExportAnimationWebm()}
+                onExportSpriteSheet={handleExportAnimationSpriteSheet}
+                onExportPngSequenceZip={handleExportAnimationPngSequenceZip}
+                onImportAnimationMedia={() => animImportInputRef.current?.click()}
+                onOpenRiggingTools={() => {
+                  setShowRightPanel(true);
+                  setMidTab('rigging');
+                  setWorkspaceLayout((w) => expandSection(w, 'inspector-brush'));
+                }}
+                onClose={() => setAnimation((prev) => ({ ...prev, enabled: false, playing: false }))}
+                exporting={exportingAnimation}
+              />
+            </Suspense>
           )}
         </>
       )}
 
       {/* Universal Command Palette (Ctrl+K) */}
-      <CommandPaletteModal
-        open={showCommandPalette}
-        onClose={() => setShowCommandPalette(false)}
-        commands={commandPaletteItems}
-      />
+      {showCommandPalette && (
+        <Suspense fallback={null}>
+          <CommandPaletteModal
+            open={showCommandPalette}
+            onClose={() => setShowCommandPalette(false)}
+            commands={commandPaletteItems}
+          />
+        </Suspense>
+      )}
 
       {/* Right-Click Context Menu & Drawing-Tablet Stylus Brush + Color Wheel HUD */}
       <ContextMenu
@@ -11843,127 +11906,130 @@ export function App() {
         onClose={() => setContextMenu(null)}
       />
 
-      {/* Hyper-Detail Logo & Ink Splat Vector Tracing Studio */}
-      {showVectorTraceModal && displayCanvasRef.current && (
-        <VectorTraceModal
-          sourceCanvas={displayCanvasRef.current}
-          docWidth={docWidth}
-          docHeight={docHeight}
-          onCommitVectors={(shapes, layerName) => {
-            addVectorShapesBatch(shapes, layerName);
-            setBottomTab('paths');
-            setShowVectorTraceModal(false);
-          }}
-          onSetTracingRef={(dataUrl, name) => {
-            setTracingRef({ dataUrl, name, opacity: 35, visible: true });
-            setActiveTool('pen');
-            setShowVectorTraceModal(false);
-            showToast(`Loaded "${name}" as dimmed Tracing Reference`);
-          }}
-          onClose={() => setShowVectorTraceModal(false)}
-        />
-      )}
+      {/* Lazy-Loaded Heavy Studio Modals */}
+      <Suspense fallback={null}>
+        {/* Hyper-Detail Logo & Ink Splat Vector Tracing Studio */}
+        {showVectorTraceModal && displayCanvasRef.current && (
+          <VectorTraceModal
+            sourceCanvas={displayCanvasRef.current}
+            docWidth={docWidth}
+            docHeight={docHeight}
+            onCommitVectors={(shapes, layerName) => {
+              addVectorShapesBatch(shapes, layerName);
+              setBottomTab('paths');
+              setShowVectorTraceModal(false);
+            }}
+            onSetTracingRef={(dataUrl, name) => {
+              setTracingRef({ dataUrl, name, opacity: 35, visible: true });
+              setActiveTool('pen');
+              setShowVectorTraceModal(false);
+              showToast(`Loaded "${name}" as dimmed Tracing Reference`);
+            }}
+            onClose={() => setShowVectorTraceModal(false)}
+          />
+        )}
 
-      {/* Live Preview Filter / Adjustment Dialog */}
-      {activeFilterModal && targetFilterLayer && (
-        <FilterModal
-          type={activeFilterModal}
-          sourceCanvas={targetFilterLayer.canvas}
-          onApply={applyFilterDialog}
-          onClose={() => setActiveFilterModal(null)}
-        />
-      )}
+        {/* Live Preview Filter / Adjustment Dialog */}
+        {activeFilterModal && targetFilterLayer && (
+          <FilterModal
+            type={activeFilterModal}
+            sourceCanvas={targetFilterLayer.canvas}
+            onApply={applyFilterDialog}
+            onClose={() => setActiveFilterModal(null)}
+          />
+        )}
 
-      {/* Visual Filter Gallery (24 Live Filters with Thumbnails, Split Compare & Smart Filter Support) */}
-      {showFilterGalleryModal && targetFilterLayer && (
-        <FilterGalleryModal
-          layer={targetFilterLayer}
-          onApply={(filterType, label, params, asSmart) => void handleApplyFilterGallery(filterType, label, params, asSmart)}
-          onClose={() => setShowFilterGalleryModal(false)}
-        />
-      )}
+        {/* Visual Filter Gallery (24 Live Filters with Thumbnails, Split Compare & Smart Filter Support) */}
+        {showFilterGalleryModal && targetFilterLayer && (
+          <FilterGalleryModal
+            layer={targetFilterLayer}
+            onApply={(filterType, label, params, asSmart) => void handleApplyFilterGallery(filterType, label, params, asSmart)}
+            onClose={() => setShowFilterGalleryModal(false)}
+          />
+        )}
 
-      {/* Live Layer Styles (fx) Studio Modal */}
-      {showLayerStylesModal && layerStylesTargetLayer && (
-        <LayerStylesModal
-          layer={layerStylesTargetLayer}
-          onLivePreview={(nextEffects) => {
-            setLayers((prev) => prev.map((l) => (l.id === layerStylesTargetLayer.id ? { ...l, effects: nextEffects } : l)));
-            setCompositeTrigger((c) => c + 1);
-          }}
-          onCommit={(nextEffects) => {
-            updateLayer(layerStylesTargetLayer.id, { effects: nextEffects }, true);
-            setShowLayerStylesModal(false);
-            showToast(`Applied Layer Styles (fx) to "${layerStylesTargetLayer.name}"`);
-          }}
-          onCancel={(originalEffects) => {
-            setLayers((prev) => prev.map((l) => (l.id === layerStylesTargetLayer.id ? { ...l, effects: originalEffects } : l)));
-            setCompositeTrigger((c) => c + 1);
-            setShowLayerStylesModal(false);
-          }}
-        />
-      )}
+        {/* Live Layer Styles (fx) Studio Modal */}
+        {showLayerStylesModal && layerStylesTargetLayer && (
+          <LayerStylesModal
+            layer={layerStylesTargetLayer}
+            onLivePreview={(nextEffects) => {
+              setLayers((prev) => prev.map((l) => (l.id === layerStylesTargetLayer.id ? { ...l, effects: nextEffects } : l)));
+              setCompositeTrigger((c) => c + 1);
+            }}
+            onCommit={(nextEffects) => {
+              updateLayer(layerStylesTargetLayer.id, { effects: nextEffects }, true);
+              setShowLayerStylesModal(false);
+              showToast(`Applied Layer Styles (fx) to "${layerStylesTargetLayer.name}"`);
+            }}
+            onCancel={(originalEffects) => {
+              setLayers((prev) => prev.map((l) => (l.id === layerStylesTargetLayer.id ? { ...l, effects: originalEffects } : l)));
+              setCompositeTrigger((c) => c + 1);
+              setShowLayerStylesModal(false);
+            }}
+          />
+        )}
 
-      {/* Shoal Brush Studio & Creator Engine (F5) */}
-      {showBrushStudio && (
-        <BrushStudioModal
-          brush={brush}
-          fgColor={fgColor}
-          bgColor={bgColor}
-          customBrushes={customBrushes}
-          tabletSettings={tabletSettings}
-          onChangeBrush={(patch) => setBrush((b) => ({ ...b, ...patch }))}
-          onChangeTabletSettings={(patch) => setTabletSettings((t) => ({ ...t, ...patch }))}
-          onSaveCustomBrush={(preset) => setCustomBrushes((prev) => [preset, ...prev])}
-          onDeleteCustomBrush={(id) => {
-            setCustomBrushes((prev) => prev.filter((p) => p.id !== id));
-            showToast('Deleted custom brush');
-          }}
-          onImportCustomBrushes={(presets) => setCustomBrushes((prev) => [...presets, ...prev])}
-          onNotify={showToast}
-          onClose={() => setShowBrushStudio(false)}
-        />
-      )}
+        {/* Shoal Brush Studio & Creator Engine (F5) */}
+        {showBrushStudio && (
+          <BrushStudioModal
+            brush={brush}
+            fgColor={fgColor}
+            bgColor={bgColor}
+            customBrushes={customBrushes}
+            tabletSettings={tabletSettings}
+            onChangeBrush={(patch) => setBrush((b) => ({ ...b, ...patch }))}
+            onChangeTabletSettings={(patch) => setTabletSettings((t) => ({ ...t, ...patch }))}
+            onSaveCustomBrush={(preset) => setCustomBrushes((prev) => [preset, ...prev])}
+            onDeleteCustomBrush={(id) => {
+              setCustomBrushes((prev) => prev.filter((p) => p.id !== id));
+              showToast('Deleted custom brush');
+            }}
+            onImportCustomBrushes={(presets) => setCustomBrushes((prev) => [...presets, ...prev])}
+            onNotify={showToast}
+            onClose={() => setShowBrushStudio(false)}
+          />
+        )}
 
-      {/* Shoal Camera Raw Filter Studio (Shift+Ctrl+A) */}
-      {showCameraRawModal && targetFilterLayer && (
-        <CameraRawModal
-          layer={targetFilterLayer}
-          onApply={applyCameraRawFilter}
-          onClose={() => setShowCameraRawModal(false)}
-        />
-      )}
+        {/* Shoal Camera Raw Filter Studio (Shift+Ctrl+A) */}
+        {showCameraRawModal && targetFilterLayer && (
+          <CameraRawModal
+            layer={targetFilterLayer}
+            onApply={applyCameraRawFilter}
+            onClose={() => setShowCameraRawModal(false)}
+          />
+        )}
 
-      {/* Interactive Tone Curves Dialog (Ctrl+M) */}
-      {showCurvesModal && targetFilterLayer && (
-        <CurvesModal
-          layer={targetFilterLayer}
-          onApply={applyCurvesFilter}
-          onClose={() => setShowCurvesModal(false)}
-        />
-      )}
+        {/* Interactive Tone Curves Dialog (Ctrl+M) */}
+        {showCurvesModal && targetFilterLayer && (
+          <CurvesModal
+            layer={targetFilterLayer}
+            onApply={applyCurvesFilter}
+            onClose={() => setShowCurvesModal(false)}
+          />
+        )}
 
-      {/* Interactive Liquify Warp Studio (Shift+Ctrl+X) */}
-      {showLiquifyModal && targetFilterLayer && (
-        <LiquifyModal
-          layer={targetFilterLayer}
-          onApply={applyLiquifyCanvas}
-          onClose={() => setShowLiquifyModal(false)}
-        />
-      )}
+        {/* Interactive Liquify Warp Studio (Shift+Ctrl+X) */}
+        {showLiquifyModal && targetFilterLayer && (
+          <LiquifyModal
+            layer={targetFilterLayer}
+            onApply={applyLiquifyCanvas}
+            onClose={() => setShowLiquifyModal(false)}
+          />
+        )}
 
-      {/* Image Size (Alt+Ctrl+I) & Canvas Size (Alt+Ctrl+C) */}
-      {resizeModalMode && (
-        <ResizeModal
-          mode={resizeModalMode}
-          currentWidth={docWidth}
-          currentHeight={docHeight}
-          currentDpi={dpi}
-          onApplyImageSize={applyImageSize}
-          onApplyCanvasSize={applyCanvasSize}
-          onClose={() => setResizeModalMode(null)}
-        />
-      )}
+        {/* Image Size (Alt+Ctrl+I) & Canvas Size (Alt+Ctrl+C) */}
+        {resizeModalMode && (
+          <ResizeModal
+            mode={resizeModalMode}
+            currentWidth={docWidth}
+            currentHeight={docHeight}
+            currentDpi={dpi}
+            onApplyImageSize={applyImageSize}
+            onApplyCanvasSize={applyCanvasSize}
+            onClose={() => setResizeModalMode(null)}
+          />
+        )}
+      </Suspense>
 
       {showNewDocModal && (
         <NewDocModal onCreate={handleCreateNewDoc} onClose={() => setShowNewDocModal(false)} />
@@ -12459,11 +12525,13 @@ export function App() {
 
       {/* Canvas Paper & Surface Texture Studio */}
       {showPaperModal && (
-        <PaperSurfaceModal
-          paper={canvasPaper}
-          onChange={handleUpdateCanvasPaper}
-          onClose={() => setShowPaperModal(false)}
-        />
+        <Suspense fallback={null}>
+          <PaperSurfaceModal
+            paper={canvasPaper}
+            onChange={handleUpdateCanvasPaper}
+            onClose={() => setShowPaperModal(false)}
+          />
+        </Suspense>
       )}
 
       {/* Document Color & Pixel Statistics Modal */}
@@ -12616,21 +12684,23 @@ export function App() {
 
       {/* Owner-Isolated Configurable MCP Server Settings Modal */}
       {showMcpSettingsModal && (
-        <McpSettingsModal
-          config={mcp.config}
-          endpointUrl={mcp.endpointUrl}
-          bearerToken={mcp.bearerToken}
-          bridgeConnected={mcp.bridgeConnected}
-          busy={mcp.busy}
-          lastError={mcp.lastError}
-          auditLog={mcp.auditLog}
-          onToggleEnabled={mcp.setMcpEnabled}
-          onUpdateConfig={mcp.updateConfig}
-          onRotateToken={mcp.rotateToken}
-          onRevokeSession={mcp.revokeSession}
-          onClearAuditLog={mcp.clearAuditLog}
-          onClose={() => setShowMcpSettingsModal(false)}
-        />
+        <Suspense fallback={null}>
+          <McpSettingsModal
+            config={mcp.config}
+            endpointUrl={mcp.endpointUrl}
+            bearerToken={mcp.bearerToken}
+            bridgeConnected={mcp.bridgeConnected}
+            busy={mcp.busy}
+            lastError={mcp.lastError}
+            auditLog={mcp.auditLog}
+            onToggleEnabled={mcp.setMcpEnabled}
+            onUpdateConfig={mcp.updateConfig}
+            onRotateToken={mcp.rotateToken}
+            onRevokeSession={mcp.revokeSession}
+            onClearAuditLog={mcp.clearAuditLog}
+            onClose={() => setShowMcpSettingsModal(false)}
+          />
+        </Suspense>
       )}
 
       {/* Smart Setting-Conflict Coach with 1-Click Fix */}

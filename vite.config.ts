@@ -96,6 +96,39 @@ export default defineConfig({
       'workbox-window',
     ],
   },
+  build: {
+    target: 'es2022',
+    chunkSizeWarningLimit: 900,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules')) {
+            if (id.includes('react-dom') || id.includes('/react/')) return 'vendor-react';
+            if (id.includes('lucide-react')) return 'vendor-icons';
+            if (id.includes('ag-psd')) return 'vendor-psd';
+            return 'vendor-misc';
+          }
+          if (id.includes('/src/engine/brush')) return 'engine-brush';
+          if (
+            id.includes('/src/engine/filters') ||
+            id.includes('/src/engine/proFilters') ||
+            id.includes('/src/engine/studioSuite')
+          ) {
+            return 'engine-filters';
+          }
+          if (
+            id.includes('/src/engine/formats') ||
+            id.includes('/src/engine/animation') ||
+            id.includes('/src/engine/riggingEngine') ||
+            id.includes('/src/engine/psd')
+          ) {
+            return 'engine-media';
+          }
+          return undefined;
+        },
+      },
+    },
+  },
   server: {
     hmr: process.env.DISABLE_HMR === 'true' ? false : undefined,
   },

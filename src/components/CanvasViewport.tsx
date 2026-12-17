@@ -75,7 +75,11 @@ import type { BrushMode, StrokeSampleBuffer, WetMixReservoir } from '../engine/b
 import { hexToRgb, rgbToHex, GRADIENT_PRESETS } from '../engine/color';
 import { floodFillPixels, hitTestVectorShape } from '../engine/vector';
 import { generateVectorInkSplat } from '../engine/vectorTrace';
-import { computeStylusDynamics, shouldRejectPalm } from '../engine/tablet';
+import {
+  computeStylusDynamics,
+  resolveApplePencilDoubleTapAction,
+  shouldRejectPalm,
+} from '../engine/tablet';
 import type { TabletSettings } from '../engine/tablet';
 import {
   computeLiveBrushCursorGeometry,
@@ -772,6 +776,18 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
     startTime: number;
     moved: boolean;
   }>({ maxFingers: 0, startTime: 0, moved: false });
+  const threeFingerGestureRef = useRef<{
+    startX: number;
+    startY: number;
+    lastX: number;
+    dir: -1 | 0 | 1;
+    reversals: number;
+    fired: boolean;
+  } | null>(null);
+  const touchHoldEyedropperTimerRef = useRef<number | null>(null);
+  const touchHoldStartRef = useRef<{ pointerId: number; x: number; y: number } | null>(null);
+  const previousPenToolRef = useRef<ToolId>('brush');
+  const lastHoverTelemetryMsRef = useRef<number>(0);
   const previewShapeRef = useRef<VectorShape | null>(null);
   const dragAnchorRef = useRef<{
     layerId: string;
@@ -1388,7 +1404,12 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
     const container = containerRef.current;
     if (!c || !container) return;
 
+    const suppressPenHover =
+      hoverStylusRef.current.pointerType === 'pen' &&
+      !hoverStylusRef.current.isPressed &&
+      tabletSettings.applePencilHover === false;
     const showBrush =
+      !suppressPenHover &&
       !freeTransform &&
       !spacePressed &&
       !eyedropperLiveRef.current &&
@@ -2974,9 +2995,42 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
     executePointerDownRef.current(snap);
   };
 
+  const cancelTouchHoldEyedropper = () => {
+    if (touchHoldEyedropperTimerRef.current !== null) {
+      window.clearTimeout(touchHoldEyedropperTimerRef.current);
+      touchHoldEyedropperTimerRef.current = null;
+    }
+    touchHoldStartRef.current = null;
+  };
+
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    // Ignore right-click here; handled by onContextMenu
+    // Apple Pencil 2 Double-Tap / Apple Pencil Pro Squeeze / Stylus Barrel Switch
+    if (e.pointerType === 'pen' && e.button === 2) {
+      e.preventDefault();
+      const resolved = resolveApplePencilDoubleTapAction(
+        tabletSettings.applePencilDoubleTap,
+        activeTool,
+        previousPenToolRef.current,
+      );
+      if (resolved.kind === 'tool') {
+        if (activeTool !== 'eraser' && activeTool !== 'eyedropper') {
+          previousPenToolRef.current = activeTool;
+        }
+        onSelectTool?.(resolved.tool as ToolId);
+        onNotify(`Apple Pencil: ${resolved.tool.charAt(0).toUpperCase() + resolved.tool.slice(1)}`);
+      } else if (resolved.kind === 'quickmenu') {
+        window.dispatchEvent(new CustomEvent('shoal:procreate-quickmenu'));
+      } else if (resolved.kind === 'undo') {
+        onUndo?.();
+        onNotify('Apple Pencil: Undo');
+      }
+      return;
+    }
+    // Ignore mouse right-click here; handled by onContextMenu
     if (e.button === 2) return;
+    if (e.pointerType === 'pen' && activeTool !== 'eraser' && activeTool !== 'eyedropper') {
+      previousPenToolRef.current = activeTool;
+    }
     lastClientPtRef.current = { x: e.clientX, y: e.clientY };
 
     const snap: PointerDownSnap = {
@@ -2996,13 +3050,63 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
       metaKey: e.metaKey,
     };
 
-    // Multi-Touch Gesture Engine: 2-finger pinch-zoom/pan, 2-finger tap Undo, 3-finger tap Redo — zero accidental dots!
+    // Multi-Touch Gesture Engine: 2-finger pinch-zoom/pan/rotate, 2-finger Undo, 3-finger Redo,
+    // 3-finger Swipe Down Copy & Paste, 3-finger Scrub Clear Layer, 4-finger Full-Screen, Touch-and-Hold Eyedropper!
     if (e.pointerType === 'touch') {
       activeTouchesRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
       const count = activeTouchesRef.current.size;
       if (count === 1) {
         multiTouchTapRef.current = { maxFingers: 1, startTime: performance.now(), moved: false };
-        // Palm rejection: allow immediate 1-finger pan without deferring
+        threeFingerGestureRef.current = null;
+
+        // Procreate Touch-and-Hold Eyedropper (480ms stationary 1-finger hold opens Two-Tone Magnifying Color Ring)
+        cancelTouchHoldEyedropper();
+        const holdX = e.clientX;
+        const holdY = e.clientY;
+        const holdPtrId = e.pointerId;
+        touchHoldStartRef.current = { pointerId: holdPtrId, x: holdX, y: holdY };
+        touchHoldEyedropperTimerRef.current = window.setTimeout(() => {
+          touchHoldEyedropperTimerRef.current = null;
+          if (activeTouchesRef.current.size !== 1 || !touchHoldStartRef.current) return;
+          if (touchDeferTimerRef.current !== null) {
+            window.clearTimeout(touchDeferTimerRef.current);
+            touchDeferTimerRef.current = null;
+          }
+          touchDeferSnapshotRef.current = null;
+          dragPanStartRef.current = null;
+          // Roll back any tiny initial tap dot if a stroke already started
+          const rb = touchRollbackRef.current;
+          if (rb && strokePointsRef.current.length <= 2) {
+            const rCtx = rb.canvas.getContext('2d');
+            if (rCtx) {
+              rCtx.save();
+              rCtx.globalCompositeOperation = 'source-over';
+              rCtx.clearRect(0, 0, rb.canvas.width, rb.canvas.height);
+              rCtx.drawImage(rb.backup, 0, 0);
+              rCtx.restore();
+              presentFrame();
+            }
+            touchRollbackRef.current = null;
+          }
+          const dPt = clientToDoc(holdX, holdY);
+          const dCtx = displayCanvasRef.current?.getContext('2d');
+          if (dCtx && dPt.x >= 0 && dPt.y >= 0 && dPt.x < docWidth && dPt.y < docHeight) {
+            const px = dCtx.getImageData(Math.floor(dPt.x), Math.floor(dPt.y), 1, 1).data;
+            const hex = rgbToHex(px[0], px[1], px[2]);
+            eyedropperLiveRef.current = {
+              docX: dPt.x,
+              docY: dPt.y,
+              hex,
+              prevHex: fgColor,
+              quickAlt: false,
+            };
+            isDrawingRef.current = true;
+            strokePointsRef.current = [];
+            scheduleOverlayRender();
+          }
+        }, 480);
+
+        // Palm rejection / Apple Pencil Only: allow immediate 1-finger pan without deferring
         if (shouldRejectPalm(e.pointerType, tabletSettings)) {
           dragPanStartRef.current = { x: e.clientX, y: e.clientY, panX: pan.x, panY: pan.y };
           capturePointer(e.pointerId);
@@ -3018,6 +3122,7 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
         }, 52);
         return;
       } else {
+        cancelTouchHoldEyedropper();
         multiTouchTapRef.current.maxFingers = Math.max(multiTouchTapRef.current.maxFingers, count);
         // Cancel pending 52ms touch start immediately!
         if (touchDeferTimerRef.current !== null) {
@@ -3045,6 +3150,7 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
           quickShapeTimerRef.current = null;
         }
         isDrawingRef.current = false;
+        eyedropperLiveRef.current = null;
         onActiveStrokeLayerChange?.(null);
         strokePointsRef.current = [];
         streamPendingPtsRef.current = [];
@@ -3064,6 +3170,23 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
             startPan: { ...pan },
             ftInit: freeTransform ? { ...freeTransform } : undefined,
           };
+          threeFingerGestureRef.current = null;
+        } else if (count === 3) {
+          pinchStateRef.current = null;
+          const pts = Array.from(activeTouchesRef.current.values());
+          const cx = (pts[0].x + pts[1].x + pts[2].x) / 3;
+          const cy = (pts[0].y + pts[1].y + pts[2].y) / 3;
+          threeFingerGestureRef.current = {
+            startX: cx,
+            startY: cy,
+            lastX: cx,
+            dir: 0,
+            reversals: 0,
+            fired: false,
+          };
+        } else {
+          pinchStateRef.current = null;
+          threeFingerGestureRef.current = null;
         }
         return;
       }
@@ -4353,6 +4476,48 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.pointerType === 'touch' && activeTouchesRef.current.has(e.pointerId)) {
       activeTouchesRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      // Cancel stationary touch-and-hold Eyedropper if finger starts dragging
+      if (touchHoldStartRef.current && touchHoldStartRef.current.pointerId === e.pointerId) {
+        if (Math.hypot(e.clientX - touchHoldStartRef.current.x, e.clientY - touchHoldStartRef.current.y) > 9) {
+          cancelTouchHoldEyedropper();
+        }
+      }
+      // Procreate 3-Finger Gestures: Swipe Down (Copy & Paste Menu) + Horizontal Scrub (Clear Layer)
+      if (activeTouchesRef.current.size === 3 && threeFingerGestureRef.current) {
+        const g = threeFingerGestureRef.current;
+        const pts = Array.from(activeTouchesRef.current.values());
+        const cx = (pts[0].x + pts[1].x + pts[2].x) / 3;
+        const cy = (pts[0].y + pts[1].y + pts[2].y) / 3;
+        const dxTotal = cx - g.startX;
+        const dyTotal = cy - g.startY;
+        if (Math.hypot(dxTotal, dyTotal) > 12) {
+          multiTouchTapRef.current.moved = true;
+        }
+        if (!g.fired) {
+          if (dyTotal >= 58 && Math.abs(dyTotal) > Math.abs(dxTotal) * 1.35) {
+            g.fired = true;
+            window.dispatchEvent(new CustomEvent('shoal:procreate-copypaste'));
+            onNotify('3-Finger Swipe: Copy & Paste');
+            return;
+          }
+          const stepX = cx - g.lastX;
+          if (Math.abs(stepX) >= 24) {
+            const nextDir: -1 | 1 = stepX > 0 ? 1 : -1;
+            if (g.dir !== 0 && nextDir !== g.dir) {
+              g.reversals += 1;
+            }
+            g.dir = nextDir;
+            g.lastX = cx;
+            if (g.reversals >= 2) {
+              g.fired = true;
+              window.dispatchEvent(new CustomEvent('shoal:procreate-clear-layer'));
+              onNotify('3-Finger Scrub: Cleared Layer');
+              return;
+            }
+          }
+        }
+        return;
+      }
       if (activeTouchesRef.current.size >= 2 && pinchStateRef.current) {
         const pts = Array.from(activeTouchesRef.current.values());
         const dist = Math.max(10, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
@@ -4365,7 +4530,7 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
         if (Math.abs(dist - pinchStateRef.current.startDist) > 10 || Math.hypot(panDx, panDy) > 10 || Math.abs(dAngle) > 4) {
           multiTouchTapRef.current.moved = true;
         }
-        // In Photoshop Mobile Free Transform mode, 2 fingers pinch-scale, twist-rotate, and move the layer!
+        // In Free Transform mode, 2 fingers pinch-scale, twist-rotate, and move the layer!
         if (freeTransform && pinchStateRef.current.ftInit) {
           const init = pinchStateRef.current.ftInit;
           const nextScaleX = Math.max(0.08, Math.min(8, Number((init.scaleX * scaleRatio).toFixed(3))));
@@ -4472,6 +4637,20 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
       twist: (e.nativeEvent as PointerEvent).twist || 0,
       isPressed: isDrawingRef.current || e.buttons > 0,
     };
+    // Live Apple Pencil Hover telemetry (azimuth/tilt/barrel roll before nib contacts glass)
+    if (e.pointerType === 'pen' && !isDrawingRef.current) {
+      const nowH = performance.now();
+      if (nowH - lastHoverTelemetryMsRef.current >= 64) {
+        lastHoverTelemetryMsRef.current = nowH;
+        onStylusTelemetry({
+          active: true,
+          pressure: 0,
+          tiltX: Math.round(e.tiltX || 0),
+          tiltY: Math.round(e.tiltY || 0),
+          pointerType: 'pen',
+        });
+      }
+    }
     // Instant synchronous GPU-composited cursor positioning (0 frame lag, 0 canvas redraw!)
     cursorDocRef.current = pt;
     syncLiveCursorDOM(e.clientX, e.clientY);
@@ -5125,7 +5304,14 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
 
     const nativeEvt = e.nativeEvent as PointerEvent;
     const coalesced = typeof nativeEvt.getCoalescedEvents === 'function' ? nativeEvt.getCoalescedEvents() : [];
-    const samples = coalesced.length > 0 ? coalesced : [nativeEvt];
+    const predicted =
+      coalesced.length === 0 &&
+      e.pointerType === 'pen' &&
+      tabletSettings.predictedStrokes !== false &&
+      typeof nativeEvt.getPredictedEvents === 'function'
+        ? nativeEvt.getPredictedEvents().slice(0, 1)
+        : [];
+    const samples = coalesced.length > 0 ? coalesced : predicted.length > 0 ? [nativeEvt, ...predicted] : [nativeEvt];
 
     const useAlphaLock = !editingMask && Boolean(activeLayer.alphaLock);
     const hasPixelMask = Boolean(selectionMaskCanvasRef.current && maskedStrokeBackupRef.current);
@@ -5387,11 +5573,24 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
   };
 
   const handlePointerUp = (e?: React.PointerEvent<HTMLDivElement>) => {
+    cancelTouchHoldEyedropper();
     if (e && e.pointerType === 'touch') {
       const wasOnlyOneBeforeRelease = activeTouchesRef.current.size === 1;
       activeTouchesRef.current.delete(e.pointerId);
       if (activeTouchesRef.current.size < 2) {
         pinchStateRef.current = null;
+      }
+      if (activeTouchesRef.current.size < 3) {
+        threeFingerGestureRef.current = null;
+      }
+      // If Touch-and-Hold Eyedropper Loupe was active, commit sampled color cleanly on finger release!
+      if (eyedropperLiveRef.current) {
+        const sampled = eyedropperLiveRef.current;
+        eyedropperLiveRef.current = null;
+        isDrawingRef.current = false;
+        onSampleColor(sampled.hex);
+        scheduleOverlayRender();
+        return;
       }
       // If user performed a fast single-finger tap (<52ms), flush the deferred touch down before releasing!
       if (wasOnlyOneBeforeRelease && activeTouchesRef.current.size === 0 && touchDeferSnapshotRef.current && multiTouchTapRef.current.maxFingers <= 1) {
@@ -5407,13 +5606,16 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
         const maxF = multiTouchTapRef.current.maxFingers;
         const moved = multiTouchTapRef.current.moved;
         multiTouchTapRef.current = { maxFingers: 0, startTime: 0, moved: false };
-        if (!moved && elapsed < 280) {
-          if (maxF === 2 && twoFingerUndo) {
-            onUndo?.();
-            onNotify('2-Finger Tap: Undo');
-          } else if (maxF >= 3 && threeFingerRedo) {
+        if (!moved && elapsed < 300) {
+          if (maxF >= 4) {
+            window.dispatchEvent(new CustomEvent('shoal:procreate-fullscreen'));
+            onNotify('4-Finger Tap: Full-Screen Canvas');
+          } else if (maxF === 3 && threeFingerRedo) {
             onRedo?.();
             onNotify('3-Finger Tap: Redo');
+          } else if (maxF === 2 && twoFingerUndo) {
+            onUndo?.();
+            onNotify('2-Finger Tap: Undo');
           }
         }
         return;
@@ -5752,10 +5954,14 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
   };
 
   const handlePointerCancel = (e: React.PointerEvent<HTMLDivElement>) => {
+    cancelTouchHoldEyedropper();
     if (e.pointerType === 'touch') {
       activeTouchesRef.current.delete(e.pointerId);
       if (activeTouchesRef.current.size < 2) {
         pinchStateRef.current = null;
+      }
+      if (activeTouchesRef.current.size < 3) {
+        threeFingerGestureRef.current = null;
       }
       if (touchDeferTimerRef.current !== null) {
         window.clearTimeout(touchDeferTimerRef.current);
@@ -5777,6 +5983,7 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
       touchRollbackRef.current = null;
       multiTouchTapRef.current = { maxFingers: 0, startTime: 0, moved: false };
     }
+    eyedropperLiveRef.current = null;
     if (quickShapeTimerRef.current !== null) {
       window.clearTimeout(quickShapeTimerRef.current);
       quickShapeTimerRef.current = null;
