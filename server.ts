@@ -4,8 +4,24 @@ import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
 import { WebSocketServer, WebSocket } from 'ws';
+import {
+  DEFAULT_MCP_USER_CONFIG,
+  MCP_PROTOCOL_VERSION,
+  MCP_SERVER_NAME,
+  MCP_SERVER_VERSION,
+  MCP_STUDIO_TOOLS,
+  checkMcpToolPermission,
+  type McpBridgeResult,
+  type McpUserConfig,
+} from './src/engine/mcpProtocol';
 
 const PORT = Number(process.env.PORT) || 3000;
+
+function writeFileAtomic(filePath: string, content: string): void {
+  const tmpPath = `${filePath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  fs.writeFileSync(tmpPath, content, 'utf-8');
+  fs.renameSync(tmpPath, filePath);
+}
 const IS_PROD = process.env.NODE_ENV === 'production';
 const SESSION_SECRET = process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16
   ? process.env.SESSION_SECRET
@@ -63,7 +79,24 @@ const VALID_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
 const VALID_WORKSPACE_CODE_RE = /^[A-Z0-9-]{4,24}$/;
 const SHARE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const COLLAB_COLORS = ['#31A8FF', '#FF6B6B', '#2ECC71', '#F59E0B', '#A855F7', '#EC4899', '#14B8A6'];
+const COLLAB_COLORS = [
+  '#31A8FF',
+  '#FF6B6B',
+  '#2ECC71',
+  '#F59E0B',
+  '#A855F7',
+  '#EC4899',
+  '#14B8A6',
+  '#F97316',
+  '#38BDF8',
+  '#84CC16',
+  '#E879F9',
+  '#FB7185',
+  '#22D3EE',
+  '#FACC15',
+  '#818CF8',
+  '#34D399',
+];
 
 function generateWorkspaceCode(): string {
   const bytes = crypto.randomBytes(8);
@@ -95,7 +128,7 @@ function readWorkspace(code: string): StoredWorkspace | null {
 function writeWorkspace(ws: StoredWorkspace): boolean {
   const filePath = resolveWorkspaceFile(ws.code);
   if (!filePath) return false;
-  fs.writeFileSync(filePath, JSON.stringify(ws), 'utf-8');
+  writeFileAtomic(filePath, JSON.stringify(ws));
   return true;
 }
 
@@ -181,7 +214,7 @@ function readProject(projectId: string): CloudProjectFull | null {
 function writeProject(project: CloudProjectFull): boolean {
   const filePath = resolveProjectFile(project.id);
   if (!filePath) return false;
-  fs.writeFileSync(filePath, JSON.stringify(project), 'utf-8');
+  writeFileAtomic(filePath, JSON.stringify(project));
   return true;
 }
 
@@ -263,12 +296,17 @@ function logEvent(level: 'INFO' | 'WARN' | 'ERROR', event: string, meta?: Record
 // Real-time WebSocket Collaboration Rooms
 interface RoomClient {
   ws: WebSocket;
+  isAlive: boolean;
   clientId: string;
   name: string;
   color: string;
   tool: string;
   cursor: { x: number; y: number } | null;
+  isDrawing: boolean;
+  brushSize: number;
   activeLayerId: string | null;
+  uiCursor: { normX: number; normY: number; target?: string; panel?: string } | null;
+  lastClick: { normX: number; normY: number; target?: string; label?: string; ts: number } | null;
 }
 
 interface CollabChatMessage {
@@ -283,8 +321,12 @@ interface CollabChatMessage {
 interface CollabRoom {
   id: string;
   clients: Map<string, RoomClient>;
-  events: Array<{ id: string; type: string; senderId: string; payload: unknown; ts: number }>;
+  events: Array<{ id: string; type: string; senderId: string; senderName: string; payload: unknown; ts: number }>;
+  eventIds: Set<string>;
   chat: CollabChatMessage[];
+  latestSnapshot: Record<string, unknown> | null;
+  snapshotUpdatedAt: number;
+  snapshotRev: number;
 }
 
 const rooms = new Map<string, CollabRoom>();
@@ -292,18 +334,42 @@ const rooms = new Map<string, CollabRoom>();
 function getOrCreateRoom(roomId: string): CollabRoom {
   let room = rooms.get(roomId);
   if (!room) {
-    room = { id: roomId, clients: new Map(), events: [], chat: [] };
+    const stored = readWorkspace(roomId);
+    room = {
+      id: roomId,
+      clients: new Map(),
+      events: [],
+      eventIds: new Set(),
+      chat: [],
+      latestSnapshot: stored?.payload ?? null,
+      snapshotUpdatedAt: stored ? Date.parse(stored.updatedAt) || 0 : 0,
+      snapshotRev: stored ? 1 : 0,
+    };
     rooms.set(roomId, room);
   }
   return room;
 }
 
-function broadcastRoom(room: CollabRoom, message: Record<string, unknown>, excludeClientId?: string) {
+const EPHEMERAL_BACKPRESSURE_LIMIT_BYTES = 2 * 1024 * 1024;
+
+function broadcastRoom(
+  room: CollabRoom,
+  message: Record<string, unknown>,
+  excludeClientId?: string,
+  ephemeral = false,
+) {
   const encoded = JSON.stringify(message);
   for (const [cid, client] of room.clients.entries()) {
     if (cid === excludeClientId) continue;
-    if (client.ws.readyState === WebSocket.OPEN) {
+    if (client.ws.readyState !== WebSocket.OPEN) continue;
+    // Under heavy concurrent load (10+ active artists), shed only ephemeral cursor/preview frames for congested sockets
+    if (ephemeral && client.ws.bufferedAmount > EPHEMERAL_BACKPRESSURE_LIMIT_BYTES) {
+      continue;
+    }
+    try {
       client.ws.send(encoded);
+    } catch {
+      // Socket closed mid-broadcast; heartbeat/close handler will clean up
     }
   }
 }
@@ -315,7 +381,11 @@ function getRoomPresence(room: CollabRoom) {
     color: c.color,
     tool: c.tool,
     cursor: c.cursor,
+    isDrawing: c.isDrawing,
+    brushSize: c.brushSize,
     activeLayerId: c.activeLayerId,
+    uiCursor: c.uiCursor,
+    lastClick: c.lastClick,
   }));
 }
 
@@ -546,6 +616,11 @@ async function startServer() {
       payload,
     };
     writeWorkspace(workspace);
+    const room = getOrCreateRoom(code);
+    if (payload) {
+      room.latestSnapshot = payload;
+      room.snapshotUpdatedAt = Date.now();
+    }
     logEvent('INFO', 'workspace.created', { code, authed: Boolean(req.user) });
     res.status(201).json({
       workspace: {
@@ -569,6 +644,7 @@ async function startServer() {
       return;
     }
     const activeRoom = rooms.get(code);
+    const latestPayload = activeRoom?.latestSnapshot ?? workspace.payload;
     res.json({
       workspace: {
         code: workspace.code,
@@ -577,7 +653,7 @@ async function startServer() {
         updatedAt: workspace.updatedAt,
         activePeers: activeRoom ? activeRoom.clients.size : 0,
       },
-      payload: workspace.payload,
+      payload: latestPayload,
     });
   });
 
@@ -595,7 +671,20 @@ async function startServer() {
     const payload = req.body?.payload && typeof req.body.payload === 'object'
       ? (req.body.payload as Record<string, unknown>)
       : null;
-    if (!payload) {
+    const snapW = Number(payload?.width);
+    const snapH = Number(payload?.height);
+    if (
+      !payload ||
+      !Array.isArray(payload.layers) ||
+      payload.layers.length === 0 ||
+      payload.layers.length > 200 ||
+      !Number.isFinite(snapW) ||
+      !Number.isFinite(snapH) ||
+      snapW < 1 ||
+      snapH < 1 ||
+      snapW > 16384 ||
+      snapH > 16384
+    ) {
       res.status(400).json({ error: 'Valid project snapshot payload is required.' });
       return;
     }
@@ -606,6 +695,11 @@ async function startServer() {
       payload,
     };
     writeWorkspace(updated);
+    const activeRoom = rooms.get(code);
+    if (activeRoom) {
+      activeRoom.latestSnapshot = payload;
+      activeRoom.snapshotUpdatedAt = Date.now();
+    }
     res.json({
       workspace: {
         code: updated.code,
@@ -613,6 +707,442 @@ async function startServer() {
         ownerName: updated.ownerName,
         updatedAt: updated.updatedAt,
       },
+    });
+  });
+
+  // ============================================================================
+  // Per-User Isolated MCP (Model Context Protocol, JSON-RPC 2.0) Server
+  // - Disabled by default for every user/visitor
+  // - Each owner mints their own private sessionId + high-entropy Bearer token
+  // - Zero cross-user visibility, zero shared-room leakage, constant-time token checks
+  // ============================================================================
+  interface McpPendingCall {
+    resolve: (res: McpBridgeResult) => void;
+    reject: (err: Error) => void;
+    timer: NodeJS.Timeout;
+  }
+
+  interface McpSessionRecord {
+    sessionId: string;
+    tokenHash: string;
+    config: McpUserConfig;
+    bridgeWs: WebSocket | null;
+    pendingCalls: Map<string, McpPendingCall>;
+    createdAt: number;
+    lastActiveAt: number;
+  }
+
+  const mcpSessions = new Map<string, McpSessionRecord>();
+  const VALID_MCP_SESSION_RE = /^mcp_[a-f0-9]{16,32}$/;
+
+  function hashMcpToken(token: string): string {
+    return crypto.createHash('sha256').update(token).digest('hex');
+  }
+
+  function verifyMcpTokenHash(expectedHash: string, candidateToken: string): boolean {
+    if (!candidateToken || candidateToken.length < 16 || candidateToken.length > 256) return false;
+    const candidateHash = hashMcpToken(candidateToken);
+    const a = Buffer.from(expectedHash, 'hex');
+    const b = Buffer.from(candidateHash, 'hex');
+    if (a.length !== b.length) return false;
+    return crypto.timingSafeEqual(a, b);
+  }
+
+  function extractBearerTokenFromReq(req: express.Request): string {
+    const auth = req.headers.authorization;
+    if (typeof auth === 'string' && auth.startsWith('Bearer ')) {
+      return auth.slice(7).trim();
+    }
+    return '';
+  }
+
+  function sanitizeMcpConfig(raw: unknown, base: McpUserConfig = DEFAULT_MCP_USER_CONFIG): McpUserConfig {
+    if (!raw || typeof raw !== 'object') return { ...base, ownerOnlyIsolation: true };
+    const r = raw as Record<string, unknown>;
+    return {
+      enabled: typeof r.enabled === 'boolean' ? r.enabled : base.enabled,
+      serverLabel:
+        typeof r.serverLabel === 'string' && r.serverLabel.trim()
+          ? r.serverLabel.trim().slice(0, 48)
+          : base.serverLabel,
+      allowVirtualCursor: typeof r.allowVirtualCursor === 'boolean' ? r.allowVirtualCursor : base.allowVirtualCursor,
+      showVirtualCursorOverlay:
+        typeof r.showVirtualCursorOverlay === 'boolean' ? r.showVirtualCursorOverlay : base.showVirtualCursorOverlay,
+      allowCanvasMutations:
+        typeof r.allowCanvasMutations === 'boolean' ? r.allowCanvasMutations : base.allowCanvasMutations,
+      allowLayerManagement:
+        typeof r.allowLayerManagement === 'boolean' ? r.allowLayerManagement : base.allowLayerManagement,
+      allowFilterTools: typeof r.allowFilterTools === 'boolean' ? r.allowFilterTools : base.allowFilterTools,
+      ownerOnlyIsolation: true,
+    };
+  }
+
+  function rejectPendingMcpCalls(session: McpSessionRecord, reason: string): void {
+    for (const [reqId, pending] of session.pendingCalls.entries()) {
+      clearTimeout(pending.timer);
+      pending.reject(new Error(reason));
+      session.pendingCalls.delete(reqId);
+    }
+  }
+
+  function dispatchMcpCommandToOwner(
+    session: McpSessionRecord,
+    tool: string,
+    args: Record<string, unknown>,
+    timeoutMs = 20_000,
+  ): Promise<McpBridgeResult> {
+    return new Promise((resolve, reject) => {
+      if (!session.bridgeWs || session.bridgeWs.readyState !== WebSocket.OPEN) {
+        reject(new Error('Owner studio tab is not currently connected to this private MCP bridge.'));
+        return;
+      }
+      const requestId = `req_${crypto.randomBytes(8).toString('hex')}`;
+      const timer = setTimeout(() => {
+        session.pendingCalls.delete(requestId);
+        reject(new Error(`MCP tool "${tool}" timed out waiting for the studio tab.`));
+      }, timeoutMs);
+      session.pendingCalls.set(requestId, { resolve, reject, timer });
+      session.lastActiveAt = Date.now();
+      session.bridgeWs.send(
+        JSON.stringify({
+          type: 'mcp:command',
+          requestId,
+          tool,
+          args,
+        }),
+      );
+    });
+  }
+
+  // Register a brand-new private owner-only MCP session (never shared with any other visitor)
+  app.post('/api/mcp/session/register', (req, res) => {
+    const config = sanitizeMcpConfig(req.body?.config, DEFAULT_MCP_USER_CONFIG);
+    const sessionId = `mcp_${crypto.randomBytes(10).toString('hex')}`;
+    const token = `sk_mcp_${crypto.randomBytes(24).toString('hex')}`;
+    const record: McpSessionRecord = {
+      sessionId,
+      tokenHash: hashMcpToken(token),
+      config,
+      bridgeWs: null,
+      pendingCalls: new Map(),
+      createdAt: Date.now(),
+      lastActiveAt: Date.now(),
+    };
+    mcpSessions.set(sessionId, record);
+    logEvent('INFO', 'mcp.session.registered', { sessionId, enabled: config.enabled });
+    res.status(201).json({
+      sessionId,
+      token,
+      endpointPath: `/api/mcp/${sessionId}`,
+      config: record.config,
+    });
+  });
+
+  // Update owner's private MCP settings (strictly authenticated with owner's Bearer token)
+  app.post('/api/mcp/session/update', (req, res) => {
+    const sessionId = typeof req.body?.sessionId === 'string' ? req.body.sessionId.trim() : '';
+    const token = extractBearerTokenFromReq(req);
+    if (!VALID_MCP_SESSION_RE.test(sessionId)) {
+      res.status(400).json({ error: 'Invalid MCP session ID.' });
+      return;
+    }
+    const session = mcpSessions.get(sessionId);
+    if (!session || !verifyMcpTokenHash(session.tokenHash, token)) {
+      res.status(401).json({ error: 'Unauthorized MCP session token.' });
+      return;
+    }
+    const prevEnabled = session.config.enabled;
+    session.config = sanitizeMcpConfig(req.body?.config, session.config);
+    session.lastActiveAt = Date.now();
+    if (prevEnabled && !session.config.enabled) {
+      rejectPendingMcpCalls(session, 'Owner disabled the MCP server.');
+    }
+    res.json({
+      sessionId: session.sessionId,
+      config: session.config,
+      bridgeConnected: Boolean(session.bridgeWs && session.bridgeWs.readyState === WebSocket.OPEN),
+    });
+  });
+
+  // Rotate owner's private Bearer token (immediately invalidates any previously copied client credentials)
+  app.post('/api/mcp/session/rotate', (req, res) => {
+    const sessionId = typeof req.body?.sessionId === 'string' ? req.body.sessionId.trim() : '';
+    const token = extractBearerTokenFromReq(req);
+    if (!VALID_MCP_SESSION_RE.test(sessionId)) {
+      res.status(400).json({ error: 'Invalid MCP session ID.' });
+      return;
+    }
+    const session = mcpSessions.get(sessionId);
+    if (!session || !verifyMcpTokenHash(session.tokenHash, token)) {
+      res.status(401).json({ error: 'Unauthorized MCP session token.' });
+      return;
+    }
+    const nextToken = `sk_mcp_${crypto.randomBytes(24).toString('hex')}`;
+    session.tokenHash = hashMcpToken(nextToken);
+    session.lastActiveAt = Date.now();
+    rejectPendingMcpCalls(session, 'MCP access token was rotated by the owner.');
+    res.json({
+      sessionId: session.sessionId,
+      token: nextToken,
+      endpointPath: `/api/mcp/${session.sessionId}`,
+    });
+  });
+
+  // Revoke and permanently delete an owner's private MCP session
+  app.post('/api/mcp/session/revoke', (req, res) => {
+    const sessionId = typeof req.body?.sessionId === 'string' ? req.body.sessionId.trim() : '';
+    const token = extractBearerTokenFromReq(req);
+    if (!VALID_MCP_SESSION_RE.test(sessionId)) {
+      res.status(400).json({ error: 'Invalid MCP session ID.' });
+      return;
+    }
+    const session = mcpSessions.get(sessionId);
+    if (!session || !verifyMcpTokenHash(session.tokenHash, token)) {
+      res.status(401).json({ error: 'Unauthorized MCP session token.' });
+      return;
+    }
+    rejectPendingMcpCalls(session, 'MCP session revoked by owner.');
+    try {
+      session.bridgeWs?.close(1000, 'Session revoked');
+    } catch {
+      // ignore
+    }
+    mcpSessions.delete(sessionId);
+    res.json({ revoked: true });
+  });
+
+  // Standards-compliant MCP Streamable HTTP JSON-RPC 2.0 Endpoint (owner-token gated)
+  app.post('/api/mcp/:sessionId', async (req, res) => {
+    const sessionId = req.params.sessionId || '';
+    const token = extractBearerTokenFromReq(req);
+    if (!VALID_MCP_SESSION_RE.test(sessionId)) {
+      res.status(404).json({
+        jsonrpc: '2.0',
+        id: req.body?.id ?? null,
+        error: { code: -32004, message: 'MCP session not found.' },
+      });
+      return;
+    }
+    const session = mcpSessions.get(sessionId);
+    if (!session || !verifyMcpTokenHash(session.tokenHash, token)) {
+      res.status(401).json({
+        jsonrpc: '2.0',
+        id: req.body?.id ?? null,
+        error: { code: -32001, message: 'Unauthorized: invalid or missing MCP Bearer token.' },
+      });
+      return;
+    }
+    if (!session.config.enabled) {
+      res.status(403).json({
+        jsonrpc: '2.0',
+        id: req.body?.id ?? null,
+        error: { code: -32003, message: 'MCP Server is currently turned OFF by the session owner.' },
+      });
+      return;
+    }
+
+    const body = req.body as { jsonrpc?: string; id?: string | number | null; method?: string; params?: Record<string, unknown> };
+    const id = body?.id ?? null;
+    const method = typeof body?.method === 'string' ? body.method : '';
+    const params = body?.params && typeof body.params === 'object' ? body.params : {};
+    session.lastActiveAt = Date.now();
+
+    if (method === 'notifications/initialized' || method === 'notifications/cancelled') {
+      res.status(202).end();
+      return;
+    }
+
+    if (method === 'initialize') {
+      res.json({
+        jsonrpc: '2.0',
+        id,
+        result: {
+          protocolVersion: MCP_PROTOCOL_VERSION,
+          capabilities: {
+            tools: { listChanged: false },
+            resources: { subscribe: false, listChanged: false },
+          },
+          serverInfo: {
+            name: MCP_SERVER_NAME,
+            version: MCP_SERVER_VERSION,
+            title: session.config.serverLabel,
+          },
+        },
+      });
+      return;
+    }
+
+    if (method === 'ping') {
+      res.json({ jsonrpc: '2.0', id, result: {} });
+      return;
+    }
+
+    if (method === 'tools/list') {
+      const enabledTools = MCP_STUDIO_TOOLS.filter((t) => checkMcpToolPermission(t.name, session.config).allowed).map(
+        ({ name, description, inputSchema }) => ({
+          name,
+          description,
+          inputSchema,
+        }),
+      );
+      res.json({
+        jsonrpc: '2.0',
+        id,
+        result: { tools: enabledTools },
+      });
+      return;
+    }
+
+    if (method === 'resources/list') {
+      res.json({
+        jsonrpc: '2.0',
+        id,
+        result: {
+          resources: [
+            {
+              uri: 'shoal://document/state',
+              name: 'Active Canvas State',
+              description: 'Live document dimensions, active tool, brush settings, and layer stack',
+              mimeType: 'application/json',
+            },
+            {
+              uri: 'shoal://canvas/snapshot',
+              name: 'Composited Canvas PNG',
+              description: 'Current visual snapshot of the owner canvas',
+              mimeType: 'image/png',
+            },
+          ],
+        },
+      });
+      return;
+    }
+
+    if (method === 'resources/read') {
+      const uri = typeof params.uri === 'string' ? params.uri : '';
+      try {
+        if (uri === 'shoal://document/state') {
+          const result = await dispatchMcpCommandToOwner(session, 'get_canvas_state', {});
+          res.json({
+            jsonrpc: '2.0',
+            id,
+            result: {
+              contents: [
+                {
+                  uri,
+                  mimeType: 'application/json',
+                  text: JSON.stringify(result.data ?? {}, null, 2),
+                },
+              ],
+            },
+          });
+          return;
+        }
+        if (uri === 'shoal://canvas/snapshot') {
+          const result = await dispatchMcpCommandToOwner(session, 'capture_canvas_png', { maxDimension: 768 });
+          res.json({
+            jsonrpc: '2.0',
+            id,
+            result: {
+              contents: [
+                {
+                  uri,
+                  mimeType: 'image/png',
+                  blob: result.imageBase64 || '',
+                },
+              ],
+            },
+          });
+          return;
+        }
+        res.status(404).json({
+          jsonrpc: '2.0',
+          id,
+          error: { code: -32602, message: `Unknown resource URI: ${uri}` },
+        });
+      } catch (err) {
+        res.status(503).json({
+          jsonrpc: '2.0',
+          id,
+          error: { code: -32000, message: err instanceof Error ? err.message : 'Resource read failed.' },
+        });
+      }
+      return;
+    }
+
+    if (method === 'tools/call') {
+      const toolName = typeof params.name === 'string' ? params.name : '';
+      const toolArgs =
+        params.arguments && typeof params.arguments === 'object'
+          ? (params.arguments as Record<string, unknown>)
+          : {};
+      const perm = checkMcpToolPermission(toolName, session.config);
+      if (!perm.allowed) {
+        res.json({
+          jsonrpc: '2.0',
+          id,
+          result: {
+            isError: true,
+            content: [{ type: 'text', text: perm.reason || 'Tool blocked by owner settings.' }],
+          },
+        });
+        return;
+      }
+
+      try {
+        const result = await dispatchMcpCommandToOwner(session, toolName, toolArgs);
+        if (!result.ok) {
+          res.json({
+            jsonrpc: '2.0',
+            id,
+            result: {
+              isError: true,
+              content: [{ type: 'text', text: result.error || `Tool ${toolName} failed.` }],
+            },
+          });
+          return;
+        }
+        const content: Array<Record<string, unknown>> = [];
+        if (result.text) {
+          content.push({ type: 'text', text: result.text });
+        } else if (result.data) {
+          content.push({ type: 'text', text: JSON.stringify(result.data) });
+        }
+        if (result.imageBase64) {
+          content.push({
+            type: 'image',
+            data: result.imageBase64,
+            mimeType: result.mimeType || 'image/png',
+          });
+        }
+        if (content.length === 0) {
+          content.push({ type: 'text', text: `Executed ${toolName}` });
+        }
+        res.json({
+          jsonrpc: '2.0',
+          id,
+          result: {
+            content,
+            structuredContent: result.data,
+            isError: false,
+          },
+        });
+      } catch (err) {
+        res.json({
+          jsonrpc: '2.0',
+          id,
+          result: {
+            isError: true,
+            content: [{ type: 'text', text: err instanceof Error ? err.message : 'Bridge execution failed.' }],
+          },
+        });
+      }
+      return;
+    }
+
+    res.status(400).json({
+      jsonrpc: '2.0',
+      id,
+      error: { code: -32601, message: `Unsupported MCP method: ${method}` },
     });
   });
 
@@ -626,12 +1156,150 @@ async function startServer() {
 
   const server = http.createServer(app);
 
-  // Attach WebSocket server for real-time collaboration
-  const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 12 * 1024 * 1024 });
+  // Attach dual noServer WebSocket routers: /ws (shared rooms) + /ws/mcp (strictly private owner MCP bridge)
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 20 * 1024 * 1024 });
+  const mcpWss = new WebSocketServer({ noServer: true, maxPayload: 15 * 1024 * 1024 });
+
+  server.on('upgrade', (request, socket, head) => {
+    const rawUrl = request.url || '/';
+    const pathname = rawUrl.split('?')[0];
+    if (pathname === '/ws') {
+      wss.handleUpgrade(request, socket, head, (ws) => {
+        wss.emit('connection', ws, request);
+      });
+    } else if (pathname === '/ws/mcp') {
+      mcpWss.handleUpgrade(request, socket, head, (ws) => {
+        mcpWss.emit('connection', ws, request);
+      });
+    } else {
+      socket.destroy();
+    }
+  });
+
+  // Private owner-authenticated WebSocket bridge for MCP tool dispatch
+  mcpWss.on('connection', (ws) => {
+    let authedSession: McpSessionRecord | null = null;
+    const authTimeout = setTimeout(() => {
+      if (!authedSession) {
+        ws.close(4001, 'MCP bridge authentication timeout');
+      }
+    }, 5000);
+
+    ws.on('message', (raw) => {
+      try {
+        const msg = JSON.parse(raw.toString('utf-8')) as Record<string, unknown>;
+        if (!authedSession) {
+          if (msg.type !== 'mcp:auth') {
+            ws.close(4002, 'Authentication required');
+            return;
+          }
+          const sessionId = typeof msg.sessionId === 'string' ? msg.sessionId.trim() : '';
+          const token = typeof msg.token === 'string' ? msg.token.trim() : '';
+          const session = VALID_MCP_SESSION_RE.test(sessionId) ? mcpSessions.get(sessionId) : undefined;
+          if (!session || !verifyMcpTokenHash(session.tokenHash, token)) {
+            ws.close(4003, 'Invalid MCP session credentials');
+            return;
+          }
+          clearTimeout(authTimeout);
+          if (session.bridgeWs && session.bridgeWs !== ws && session.bridgeWs.readyState === WebSocket.OPEN) {
+            try {
+              session.bridgeWs.close(1000, 'Replaced by newer owner tab connection');
+            } catch {
+              // ignore
+            }
+          }
+          session.bridgeWs = ws;
+          session.lastActiveAt = Date.now();
+          authedSession = session;
+          ws.send(JSON.stringify({ type: 'mcp:ready', sessionId: session.sessionId }));
+          return;
+        }
+
+        if (msg.type === 'mcp:result' && typeof msg.requestId === 'string') {
+          const pending = authedSession.pendingCalls.get(msg.requestId);
+          if (pending) {
+            clearTimeout(pending.timer);
+            authedSession.pendingCalls.delete(msg.requestId);
+            pending.resolve({
+              requestId: msg.requestId,
+              ok: Boolean(msg.ok),
+              text: typeof msg.text === 'string' ? msg.text : undefined,
+              data: msg.data && typeof msg.data === 'object' ? (msg.data as Record<string, unknown>) : undefined,
+              imageBase64: typeof msg.imageBase64 === 'string' ? msg.imageBase64 : undefined,
+              mimeType: typeof msg.mimeType === 'string' ? msg.mimeType : undefined,
+              error: typeof msg.error === 'string' ? msg.error : undefined,
+            });
+          }
+        }
+      } catch {
+        // ignore malformed frames
+      }
+    });
+
+    ws.on('close', () => {
+      clearTimeout(authTimeout);
+      if (authedSession && authedSession.bridgeWs === ws) {
+        authedSession.bridgeWs = null;
+        rejectPendingMcpCalls(authedSession, 'Owner browser tab disconnected from MCP bridge.');
+      }
+    });
+  });
+
+  // Periodic cleanup of expired unattached MCP sessions (> 2 hours idle)
+  const mcpCleanupInterval = setInterval(() => {
+    const cutoff = Date.now() - 2 * 60 * 60 * 1000;
+    for (const [sid, s] of mcpSessions.entries()) {
+      if (!s.bridgeWs && s.lastActiveAt < cutoff) {
+        mcpSessions.delete(sid);
+      }
+    }
+  }, 10 * 60 * 1000);
+  mcpCleanupInterval.unref?.();
+
+  // Heartbeat sweep clears stale/disconnected tabs so ghost pointers never linger
+  const heartbeatInterval = setInterval(() => {
+    for (const room of rooms.values()) {
+      for (const [cid, client] of room.clients.entries()) {
+        if (!client.isAlive) {
+          room.clients.delete(cid);
+          try {
+            client.ws.terminate();
+          } catch {
+            // ignore
+          }
+          broadcastRoom(room, {
+            type: 'user:left',
+            clientId: cid,
+            presence: getRoomPresence(room),
+          });
+          continue;
+        }
+        client.isAlive = false;
+        if (client.ws.readyState === WebSocket.OPEN) {
+          try {
+            client.ws.ping();
+          } catch {
+            // ignore
+          }
+        }
+      }
+      if (room.clients.size === 0 && room.events.length === 0 && !room.latestSnapshot) {
+        rooms.delete(room.id);
+      }
+    }
+  }, 25_000);
+  heartbeatInterval.unref?.();
 
   wss.on('connection', (ws) => {
     let currentRoom: CollabRoom | null = null;
     let clientId = `cl_${crypto.randomBytes(6).toString('hex')}`;
+
+    ws.on('pong', () => {
+      if (currentRoom) {
+        const c = currentRoom.clients.get(clientId);
+        if (c) c.isAlive = true;
+      }
+    });
 
     ws.on('message', (raw) => {
       try {
@@ -639,11 +1307,9 @@ async function startServer() {
         const type = typeof msg.type === 'string' ? msg.type : '';
 
         if (type === 'room:join') {
-          const roomId = typeof msg.roomId === 'string' && VALID_ID_RE.test(msg.roomId) ? msg.roomId : 'studio-lobby';
+          const roomId = typeof msg.roomId === 'string' && VALID_ID_RE.test(msg.roomId) ? msg.roomId.toUpperCase() : 'STUDIO-LOBBY';
           const name = typeof msg.name === 'string' && msg.name.trim() ? msg.name.trim().slice(0, 48) : `Designer ${clientId.slice(-4)}`;
-          const color = typeof msg.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(msg.color)
-            ? msg.color
-            : COLLAB_COLORS[Math.floor(Math.random() * COLLAB_COLORS.length)];
+          const requestedColor = typeof msg.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(msg.color) ? msg.color : '';
           if (typeof msg.clientId === 'string' && VALID_ID_RE.test(msg.clientId)) {
             clientId = msg.clientId;
           }
@@ -656,24 +1322,87 @@ async function startServer() {
 
           const room = getOrCreateRoom(roomId);
           currentRoom = room;
+
+          // If another live tab already holds this clientId (e.g. duplicated browser tab), mint a distinct ID
+          const existingSameId = room.clients.get(clientId);
+          if (existingSameId && existingSameId.ws !== ws && existingSameId.ws.readyState === WebSocket.OPEN) {
+            clientId = `cl_${crypto.randomBytes(6).toString('hex')}`;
+          }
+
+          // Assign a distinct collaborator color even when 16+ users join the same room
+          const usedColors = new Set(
+            Array.from(room.clients.values())
+              .filter((c) => c.clientId !== clientId)
+              .map((c) => c.color.toUpperCase()),
+          );
+          const fallbackColor = (() => {
+            const hue = (room.clients.size * 137.508) % 360;
+            const s = 0.78;
+            const l = 0.6;
+            const c = (1 - Math.abs(2 * l - 1)) * s;
+            const x = c * (1 - Math.abs(((hue / 60) % 2) - 1));
+            const m = l - c / 2;
+            const [r1, g1, b1] =
+              hue < 60 ? [c, x, 0] : hue < 120 ? [x, c, 0] : hue < 180 ? [0, c, x] : hue < 240 ? [0, x, c] : hue < 300 ? [x, 0, c] : [c, 0, x];
+            const toHex = (v: number) => Math.round((v + m) * 255).toString(16).padStart(2, '0');
+            return `#${toHex(r1)}${toHex(g1)}${toHex(b1)}`;
+          })();
+          const color =
+            requestedColor && !usedColors.has(requestedColor.toUpperCase())
+              ? requestedColor
+              : COLLAB_COLORS.find((c) => !usedColors.has(c.toUpperCase())) ||
+                fallbackColor;
+
+          // Pick the healthiest live peer (lowest WS bufferedAmount) for fresh state handoff
+          const existingPeer = Array.from(room.clients.values())
+            .filter((c) => c.clientId !== clientId && c.ws.readyState === WebSocket.OPEN)
+            .sort((a, b) => a.ws.bufferedAmount - b.ws.bufferedAmount)[0];
+
           room.clients.set(clientId, {
             ws,
+            isAlive: true,
             clientId,
             name,
             color,
-            tool: 'brush',
+            tool: typeof msg.tool === 'string' ? msg.tool.slice(0, 32) : 'brush',
             cursor: null,
-            activeLayerId: null,
+            isDrawing: false,
+            brushSize: 16,
+            activeLayerId: typeof msg.activeLayerId === 'string' ? msg.activeLayerId.slice(0, 64) : null,
+            uiCursor: null,
+            lastClick: null,
           });
+
+          // Send authoritative snapshot + recent events immediately so joiner never stalls if a peer disconnects
+          const pendingEvents = room.events
+            .filter((e) => e.ts >= room.snapshotUpdatedAt)
+            .slice(-120)
+            .map((e) => ({
+              eventId: e.id,
+              action: e.type,
+              senderId: e.senderId,
+              senderName: e.senderName,
+              payload: e.payload,
+            }));
 
           ws.send(JSON.stringify({
             type: 'room:joined',
             roomId: room.id,
             clientId,
+            assignedColor: color,
             presence: getRoomPresence(room),
-            recentEvents: room.events.slice(-40),
+            snapshot: room.latestSnapshot,
+            recentEvents: pendingEvents,
             chat: room.chat.slice(-40),
           }));
+
+          // Also ask the healthiest active peer to send their exact live state if there are live edits
+          if (existingPeer && (pendingEvents.length > 0 || !room.latestSnapshot)) {
+            existingPeer.ws.send(JSON.stringify({
+              type: 'state:request',
+              targetClientId: clientId,
+            }));
+          }
 
           broadcastRoom(room, {
             type: 'user:joined',
@@ -688,6 +1417,60 @@ async function startServer() {
         if (!currentRoom) return;
         const client = currentRoom.clients.get(clientId);
         if (!client) return;
+        client.isAlive = true;
+
+        if (type === 'state:sync') {
+          const snapshot = msg.snapshot && typeof msg.snapshot === 'object' ? (msg.snapshot as Record<string, unknown>) : null;
+          const sw = Number(snapshot?.width);
+          const sh = Number(snapshot?.height);
+          if (
+            !snapshot ||
+            !Array.isArray(snapshot.layers) ||
+            snapshot.layers.length === 0 ||
+            snapshot.layers.length > 200 ||
+            !Number.isFinite(sw) ||
+            !Number.isFinite(sh) ||
+            sw < 1 ||
+            sh < 1 ||
+            sw > 16384 ||
+            sh > 16384
+          ) {
+            return;
+          }
+          currentRoom.latestSnapshot = snapshot;
+          currentRoom.snapshotUpdatedAt = Date.now();
+          currentRoom.snapshotRev += 1;
+          const forceReplace = Boolean(msg.forceReplace);
+          // Also persist to workspace file if it exists so page refresh never loses drawings
+          const existingWs = readWorkspace(currentRoom.id);
+          if (existingWs) {
+            writeWorkspace({
+              ...existingWs,
+              updatedAt: new Date().toISOString(),
+              payload: snapshot,
+            });
+          }
+          const targetClientId = typeof msg.targetClientId === 'string' ? msg.targetClientId : null;
+          if (targetClientId) {
+            const target = currentRoom.clients.get(targetClientId);
+            if (target && target.ws.readyState === WebSocket.OPEN) {
+              target.ws.send(JSON.stringify({
+                type: 'state:sync',
+                senderId: clientId,
+                snapshot,
+                forceReplace,
+              }));
+            }
+          } else {
+            broadcastRoom(currentRoom, {
+              type: 'state:sync',
+              senderId: clientId,
+              snapshot,
+              forceReplace,
+            }, clientId);
+          }
+          return;
+        }
 
         if (type === 'cursor:move') {
           const x = Number(msg.x);
@@ -696,6 +1479,10 @@ async function startServer() {
             client.cursor = { x, y };
             if (typeof msg.tool === 'string') client.tool = msg.tool.slice(0, 32);
             if (typeof msg.activeLayerId === 'string') client.activeLayerId = msg.activeLayerId.slice(0, 64);
+            client.isDrawing = Boolean(msg.isDrawing);
+            if (typeof msg.brushSize === 'number' && Number.isFinite(msg.brushSize)) {
+              client.brushSize = Math.max(1, Math.min(500, Math.round(msg.brushSize)));
+            }
             broadcastRoom(currentRoom, {
               type: 'cursor:moved',
               clientId,
@@ -703,10 +1490,41 @@ async function startServer() {
               color: client.color,
               tool: client.tool,
               activeLayerId: client.activeLayerId,
+              isDrawing: client.isDrawing,
+              brushSize: client.brushSize,
               x,
               y,
-            }, clientId);
+            }, clientId, true);
           }
+          return;
+        }
+
+        if (type === 'cursor:leave') {
+          client.cursor = null;
+          client.isDrawing = false;
+          broadcastRoom(currentRoom, {
+            type: 'cursor:left',
+            clientId,
+          }, clientId, true);
+          return;
+        }
+
+        if (type === 'presence:update') {
+          if (typeof msg.tool === 'string') client.tool = msg.tool.slice(0, 32);
+          if (typeof msg.activeLayerId === 'string' || msg.activeLayerId === null) {
+            client.activeLayerId = typeof msg.activeLayerId === 'string' ? msg.activeLayerId.slice(0, 64) : null;
+          }
+          if (typeof msg.name === 'string' && msg.name.trim()) {
+            client.name = msg.name.trim().slice(0, 48);
+          }
+          broadcastRoom(currentRoom, {
+            type: 'presence:updated',
+            clientId,
+            name: client.name,
+            color: client.color,
+            tool: client.tool,
+            activeLayerId: client.activeLayerId,
+          }, clientId);
           return;
         }
 
@@ -716,19 +1534,24 @@ async function startServer() {
             : `ev_${crypto.randomBytes(6).toString('hex')}`;
           const action = typeof msg.action === 'string' ? msg.action.slice(0, 48) : '';
           if (!action) return;
-          // Idempotency guard
-          if (currentRoom.events.some((e) => e.id === eventId)) return;
-
-          const entry = {
-            id: eventId,
-            type: action,
-            senderId: clientId,
-            payload: msg.payload ?? null,
-            ts: Date.now(),
-          };
-          currentRoom.events.push(entry);
-          if (currentRoom.events.length > 200) {
-            currentRoom.events.shift();
+          const isEphemeral = action === 'stroke:stream';
+          // Skip ephemeral live stroke streaming from persistent room history buffer
+          if (!isEphemeral) {
+            if (currentRoom.eventIds.has(eventId)) return;
+            const entry = {
+              id: eventId,
+              type: action,
+              senderId: clientId,
+              senderName: client.name,
+              payload: msg.payload ?? null,
+              ts: Date.now(),
+            };
+            currentRoom.events.push(entry);
+            currentRoom.eventIds.add(eventId);
+            if (currentRoom.events.length > 500) {
+              const dropped = currentRoom.events.shift();
+              if (dropped) currentRoom.eventIds.delete(dropped.id);
+            }
           }
 
           broadcastRoom(currentRoom, {
@@ -738,7 +1561,7 @@ async function startServer() {
             senderId: clientId,
             senderName: client.name,
             payload: msg.payload ?? null,
-          }, clientId);
+          }, clientId, isEphemeral);
           return;
         }
 
@@ -772,7 +1595,7 @@ async function startServer() {
           clientId,
           presence: getRoomPresence(currentRoom),
         });
-        if (currentRoom.clients.size === 0 && currentRoom.events.length === 0) {
+        if (currentRoom.clients.size === 0 && currentRoom.events.length === 0 && !currentRoom.latestSnapshot) {
           rooms.delete(currentRoom.id);
         }
       }

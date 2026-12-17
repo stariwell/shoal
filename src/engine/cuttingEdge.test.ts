@@ -36,7 +36,7 @@ import {
   rotatingRingTapToWheelAngle,
   rotatingRingDragToWheelAngle,
 } from './colorWheel';
-import { detectMobileBrowser } from './deviceDetect';
+import { detectMobileBrowser, detectTouchDeviceMode } from './deviceDetect';
 import { createDefaultLayerEffects, type Layer } from '../types/editor';
 
 // ============================================================================
@@ -354,6 +354,40 @@ test('detectMobileBrowser accurately distinguishes phones (portrait & landscape)
       maxTouchPoints: 0,
     }),
     false,
+  );
+});
+
+test('detectTouchDeviceMode distinguishes phone, tablet (iPad / touch), and desktop accurately', () => {
+  assert.equal(
+    detectTouchDeviceMode({
+      userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148',
+      width: 390,
+      height: 844,
+      coarsePointer: true,
+      maxTouchPoints: 5,
+    }),
+    'phone',
+  );
+  // Modern iPadOS reports Macintosh UA with maxTouchPoints > 1 and coarse pointer
+  assert.equal(
+    detectTouchDeviceMode({
+      userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Safari/605.1.15',
+      width: 1180,
+      height: 820,
+      coarsePointer: true,
+      maxTouchPoints: 5,
+    }),
+    'tablet',
+  );
+  assert.equal(
+    detectTouchDeviceMode({
+      userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36',
+      width: 1440,
+      height: 900,
+      coarsePointer: false,
+      maxTouchPoints: 0,
+    }),
+    'desktop',
   );
 });
 

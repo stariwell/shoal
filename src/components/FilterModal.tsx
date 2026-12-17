@@ -33,6 +33,54 @@ import {
   applyShadowsHighlights,
 } from '../engine/proFilters';
 import type { SelectiveColorRange } from '../engine/proFilters';
+import {
+  applyCrystallize,
+  applyLensFlare,
+  applyPosterEdges,
+  applySolarize,
+  applyTiltShiftBlur,
+} from '../engine/studioSuite20';
+import {
+  GRADIENT_MAP_PRESETS,
+  PHOTO_FILTER_PRESETS,
+  applyColorGrading3Way,
+  applyComicScreentone,
+  applyGradientMap,
+  applyKuwaharaWatercolor,
+  applyPhotoFilter,
+  type ScreentonePattern,
+} from '../engine/studioSuiteNext20';
+import {
+  DUOTONE_PRESETS,
+  applyBloomGlow,
+  applyDehazeClarity,
+  applyDuotoneInk,
+  applyFilmHalation,
+  applyGlitchFilter,
+  applyKaleidoscope,
+  applyMedianDespeckle,
+  applyPolarCoordinates,
+  applyVibrance,
+  applyWoodcutEngraving,
+} from '../engine/studioSuiteUltra20';
+import {
+  DITHER_PALETTES,
+  RISO_PRESETS,
+  applyBayerDither,
+  applyBilateralDenoise,
+  applyChannelSwap,
+  applyExposureOffsetGamma,
+  applyLensDistortion,
+  applyMotionEchoTrail,
+  applyPencilSketch,
+  applyRisographPrint,
+  applyStarburstGlow,
+  applyTempTint,
+  applyThermalVision,
+  type ChannelSwapOrder,
+  type DitherPaletteId,
+  type ThermalMode,
+} from '../engine/studioSuiteApex20';
 
 export interface FilterParams {
   radius: number;
@@ -91,6 +139,86 @@ export interface FilterParams {
   twirlRadius: number;
   waveAmplitude: number;
   waveLength: number;
+  // Tilt-Shift / Iris Blur
+  tsFocusX: number;
+  tsFocusY: number;
+  tsBandSize: number;
+  tsIrisMode: boolean;
+  tsBokehBoost: number;
+  // Lens Flare / Spotlight
+  flareX: number;
+  flareY: number;
+  flareBrightness: number;
+  flareStyle: '50mm' | 'anamorphic' | 'spotlight';
+  // Poster Edges
+  peThickness: number;
+  peIntensity: number;
+  pePosterization: number;
+  // Gradient Map
+  gmShadow: string;
+  gmMidtone: string;
+  gmHighlight: string;
+  gmReverse: boolean;
+  // 3-Way Color Grading
+  cgShadowsHex: string;
+  cgMidtonesHex: string;
+  cgHighlightsHex: string;
+  cgShadowsAmt: number;
+  cgMidtonesAmt: number;
+  cgHighlightsAmt: number;
+  cgBalance: number;
+  // Photo Filter
+  pfHex: string;
+  pfDensity: number;
+  pfPreserveLum: boolean;
+  // Comic Screentone
+  stPattern: ScreentonePattern;
+  stFrequency: number;
+  // Kuwahara Watercolor
+  kwEdgeDarken: number;
+  // Ultra 20 Filters
+  glitchShift: number;
+  glitchSlice: number;
+  glitchScanlines: number;
+  bloomThreshold: number;
+  bloomIntensity: number;
+  halationAmt: number;
+  filmGrain: number;
+  dehazeAmt: number;
+  clarityAmt: number;
+  polarMode: 'rect-to-polar' | 'polar-to-rect';
+  kaleidoSegments: number;
+  duotoneDark: string;
+  duotoneLight: string;
+  vibranceAmt: number;
+  // Apex 20 Filters
+  risoInk1: string;
+  risoInk2: string;
+  risoShiftX: number;
+  risoShiftY: number;
+  risoGrain: number;
+  ditherPalette: DitherPaletteId;
+  ditherStrength: number;
+  pencilEdge: number;
+  pencilHatch: number;
+  pencilPaper: number;
+  thermalPalette: ThermalMode;
+  thermalContrast: number;
+  lensStrength: number;
+  lensScale: number;
+  starThreshold: number;
+  starPoints: 4 | 6 | 8;
+  starLength: number;
+  starIntensity: number;
+  echoCopies: number;
+  echoDecay: number;
+  bilateralSigmaColor: number;
+  exposureEv: number;
+  exposureOffset: number;
+  exposureGamma: number;
+  kelvinTemp: number;
+  kelvinTint: number;
+  channelSwapMode: ChannelSwapOrder;
 }
 
 export const DEFAULT_FILTER_PARAMS: FilterParams = {
@@ -145,6 +273,76 @@ export const DEFAULT_FILTER_PARAMS: FilterParams = {
   twirlRadius: 85,
   waveAmplitude: 14,
   waveLength: 64,
+  tsFocusX: 50,
+  tsFocusY: 50,
+  tsBandSize: 22,
+  tsIrisMode: false,
+  tsBokehBoost: 35,
+  flareX: 28,
+  flareY: 26,
+  flareBrightness: 115,
+  flareStyle: '50mm',
+  peThickness: 4,
+  peIntensity: 6,
+  pePosterization: 5,
+  gmShadow: '#13163a',
+  gmMidtone: '#9b4d96',
+  gmHighlight: '#fcd34d',
+  gmReverse: false,
+  cgShadowsHex: '#1e3a8a',
+  cgMidtonesHex: '#7c2d12',
+  cgHighlightsHex: '#fde047',
+  cgShadowsAmt: 35,
+  cgMidtonesAmt: 15,
+  cgHighlightsAmt: 35,
+  cgBalance: 0,
+  pfHex: '#ec8a00',
+  pfDensity: 35,
+  pfPreserveLum: true,
+  stPattern: 'dots',
+  stFrequency: 8,
+  kwEdgeDarken: 22,
+  glitchShift: 8,
+  glitchSlice: 45,
+  glitchScanlines: 35,
+  bloomThreshold: 62,
+  bloomIntensity: 75,
+  halationAmt: 65,
+  filmGrain: 18,
+  dehazeAmt: 42,
+  clarityAmt: 28,
+  polarMode: 'rect-to-polar',
+  kaleidoSegments: 8,
+  duotoneDark: '#0b2545',
+  duotoneLight: '#f7f3e8',
+  vibranceAmt: 45,
+  risoInk1: '#0078bf',
+  risoInk2: '#ff48b0',
+  risoShiftX: 4,
+  risoShiftY: -2,
+  risoGrain: 24,
+  ditherPalette: 'gameboy',
+  ditherStrength: 100,
+  pencilEdge: 75,
+  pencilHatch: 55,
+  pencilPaper: 96,
+  thermalPalette: 'flir',
+  thermalContrast: 100,
+  lensStrength: -35,
+  lensScale: 100,
+  starThreshold: 76,
+  starPoints: 6,
+  starLength: 28,
+  starIntensity: 80,
+  echoCopies: 5,
+  echoDecay: 62,
+  bilateralSigmaColor: 28,
+  exposureEv: 0.4,
+  exposureOffset: 0,
+  exposureGamma: 1,
+  kelvinTemp: 20,
+  kelvinTint: 0,
+  channelSwapMode: 'bgr',
 };
 
 const DEFAULT_PARAMS = DEFAULT_FILTER_PARAMS;
@@ -163,6 +361,18 @@ function getInitialParams(type: FilterDialogType): FilterParams {
   if (type === 'spherize') return { ...DEFAULT_PARAMS, distortAmount: 55 };
   if (type === 'twirl') return { ...DEFAULT_PARAMS, twirlAngle: 120, twirlRadius: 85 };
   if (type === 'wave') return { ...DEFAULT_PARAMS, waveAmplitude: 14, waveLength: 64, angle: 0 };
+  if (type === 'gradient-map') return { ...DEFAULT_PARAMS, amount: 100 };
+  if (type === 'comic-screentone') return { ...DEFAULT_PARAMS, stFrequency: 8, angle: 45, contrast: 15, monochrome: true };
+  if (type === 'kuwahara') return { ...DEFAULT_PARAMS, radius: 3, kwEdgeDarken: 22 };
+  if (type === 'bloom') return { ...DEFAULT_PARAMS, radius: 10, bloomThreshold: 62, bloomIntensity: 75 };
+  if (type === 'film-halation') return { ...DEFAULT_PARAMS, radius: 8, halationAmt: 65, filmGrain: 18 };
+  if (type === 'median-despeckle') return { ...DEFAULT_PARAMS, radius: 1 };
+  if (type === 'woodcut') return { ...DEFAULT_PARAMS, cellSize: 6, angle: 25, contrast: 25 };
+  if (type === 'duotone') return { ...DEFAULT_PARAMS, contrast: 10 };
+  if (type === 'vibrance') return { ...DEFAULT_PARAMS, vibranceAmt: 45, saturation: 0 };
+  if (type === 'motion-echo') return { ...DEFAULT_PARAMS, distance: 16, angle: 0, echoCopies: 5, echoDecay: 62 };
+  if (type === 'bilateral-denoise') return { ...DEFAULT_PARAMS, radius: 3, bilateralSigmaColor: 28 };
+  if (type === 'starburst') return { ...DEFAULT_PARAMS, angle: 15, starThreshold: 76, starPoints: 6, starLength: 28, starIntensity: 80 };
   return { ...DEFAULT_PARAMS };
 }
 
@@ -277,6 +487,203 @@ export function runFilterOnPixels(
       applyDistortWave(out, width, height, p.waveAmplitude, p.waveLength, p.angle);
       return out;
     }
+    case 'tilt-shift': {
+      const out = new Uint8ClampedArray(data);
+      applyTiltShiftBlur(out, width, height, {
+        focusX: p.tsFocusX,
+        focusY: p.tsFocusY,
+        bandSize: p.tsBandSize,
+        blurRadius: p.radius,
+        irisMode: p.tsIrisMode,
+        bokehBoost: p.tsBokehBoost,
+      });
+      return out;
+    }
+    case 'lens-flare': {
+      const out = new Uint8ClampedArray(data);
+      applyLensFlare(out, width, height, {
+        originX: p.flareX,
+        originY: p.flareY,
+        brightness: p.flareBrightness,
+        style: p.flareStyle,
+      });
+      return out;
+    }
+    case 'crystallize': {
+      const out = new Uint8ClampedArray(data);
+      applyCrystallize(out, width, height, p.cellSize, 101);
+      return out;
+    }
+    case 'poster-edges': {
+      const out = new Uint8ClampedArray(data);
+      applyPosterEdges(out, width, height, {
+        edgeThickness: p.peThickness,
+        edgeIntensity: p.peIntensity,
+        posterization: p.pePosterization,
+      });
+      return out;
+    }
+    case 'solarize': {
+      const out = new Uint8ClampedArray(data);
+      applySolarize(out, p.threshold || 128);
+      return out;
+    }
+    case 'gradient-map': {
+      const out = new Uint8ClampedArray(data);
+      applyGradientMap(out, p.gmShadow, p.gmMidtone, p.gmHighlight, p.gmReverse, p.amount);
+      return out;
+    }
+    case 'color-grading': {
+      const out = new Uint8ClampedArray(data);
+      applyColorGrading3Way(out, {
+        shadowsHex: p.cgShadowsHex,
+        midtonesHex: p.cgMidtonesHex,
+        highlightsHex: p.cgHighlightsHex,
+        shadowsAmount: p.cgShadowsAmt,
+        midtonesAmount: p.cgMidtonesAmt,
+        highlightsAmount: p.cgHighlightsAmt,
+        balance: p.cgBalance,
+      });
+      return out;
+    }
+    case 'photo-filter': {
+      const out = new Uint8ClampedArray(data);
+      applyPhotoFilter(out, p.pfHex, p.pfDensity, p.pfPreserveLum);
+      return out;
+    }
+    case 'comic-screentone': {
+      const out = new Uint8ClampedArray(data);
+      applyComicScreentone(out, width, height, {
+        pattern: p.stPattern,
+        frequency: p.stFrequency,
+        angleDeg: p.angle,
+        contrast: p.contrast,
+        mono: p.monochrome,
+      });
+      return out;
+    }
+    case 'kuwahara': {
+      const out = new Uint8ClampedArray(data);
+      applyKuwaharaWatercolor(out, width, height, p.radius, p.kwEdgeDarken);
+      return out;
+    }
+    case 'glitch': {
+      const out = new Uint8ClampedArray(data);
+      applyGlitchFilter(out, width, height, {
+        rgbShift: p.glitchShift,
+        sliceAmount: p.glitchSlice,
+        scanlines: p.glitchScanlines,
+      });
+      return out;
+    }
+    case 'bloom': {
+      const out = new Uint8ClampedArray(data);
+      applyBloomGlow(out, width, height, {
+        threshold: p.bloomThreshold,
+        radius: p.radius,
+        intensity: p.bloomIntensity,
+      });
+      return out;
+    }
+    case 'film-halation': {
+      const out = new Uint8ClampedArray(data);
+      applyFilmHalation(out, width, height, {
+        halation: p.halationAmt,
+        radius: p.radius,
+        grain: p.filmGrain,
+      });
+      return out;
+    }
+    case 'dehaze': {
+      const out = new Uint8ClampedArray(data);
+      applyDehazeClarity(out, width, height, p.dehazeAmt, p.clarityAmt);
+      return out;
+    }
+    case 'polar-coords': {
+      const out = new Uint8ClampedArray(data);
+      applyPolarCoordinates(out, width, height, p.polarMode);
+      return out;
+    }
+    case 'kaleidoscope': {
+      const out = new Uint8ClampedArray(data);
+      applyKaleidoscope(out, width, height, p.kaleidoSegments, p.angle);
+      return out;
+    }
+    case 'median-despeckle': {
+      const out = new Uint8ClampedArray(data);
+      applyMedianDespeckle(out, width, height, p.radius);
+      return out;
+    }
+    case 'woodcut': {
+      const out = new Uint8ClampedArray(data);
+      applyWoodcutEngraving(out, width, height, p.cellSize, p.angle, p.contrast);
+      return out;
+    }
+    case 'duotone': {
+      const out = new Uint8ClampedArray(data);
+      applyDuotoneInk(out, p.duotoneDark, p.duotoneLight, p.contrast);
+      return out;
+    }
+    case 'vibrance': {
+      const out = new Uint8ClampedArray(data);
+      applyVibrance(out, p.vibranceAmt, p.saturation);
+      return out;
+    }
+    case 'risograph': {
+      const out = new Uint8ClampedArray(data);
+      applyRisographPrint(out, width, height, p.risoInk1, p.risoInk2, '#f7f3e8', Math.abs(p.risoShiftX), p.risoGrain);
+      return out;
+    }
+    case 'bayer-dither': {
+      const out = new Uint8ClampedArray(data);
+      applyBayerDither(out, width, height, p.ditherPalette, p.ditherStrength, 2);
+      return out;
+    }
+    case 'pencil-sketch': {
+      const out = new Uint8ClampedArray(data);
+      applyPencilSketch(out, width, height, p.pencilEdge, p.pencilHatch, 100 - p.pencilPaper);
+      return out;
+    }
+    case 'thermal-vision': {
+      const out = new Uint8ClampedArray(data);
+      applyThermalVision(out, p.thermalPalette, p.thermalContrast);
+      return out;
+    }
+    case 'lens-distortion': {
+      const out = new Uint8ClampedArray(data);
+      applyLensDistortion(out, width, height, p.lensStrength, p.lensScale);
+      return out;
+    }
+    case 'starburst': {
+      const out = new Uint8ClampedArray(data);
+      applyStarburstGlow(out, width, height, p.starThreshold, p.starPoints, p.starLength, p.starIntensity);
+      return out;
+    }
+    case 'motion-echo': {
+      const out = new Uint8ClampedArray(data);
+      applyMotionEchoTrail(out, width, height, p.distance, p.angle, p.echoCopies, p.echoDecay);
+      return out;
+    }
+    case 'bilateral-denoise': {
+      const out = new Uint8ClampedArray(data);
+      applyBilateralDenoise(out, width, height, p.radius, p.bilateralSigmaColor);
+      return out;
+    }
+    case 'exposure-offset': {
+      const out = new Uint8ClampedArray(data);
+      applyExposureOffsetGamma(out, p.exposureEv, p.exposureOffset, p.exposureGamma);
+      return out;
+    }
+    case 'temp-tint': {
+      const out = new Uint8ClampedArray(data);
+      applyTempTint(out, p.kelvinTemp, p.kelvinTint);
+      return out;
+    }
+    case 'channel-swap': {
+      const out = new Uint8ClampedArray(data);
+      applyChannelSwap(out, p.channelSwapMode);
+      return out;
+    }
     default:
       return data;
   }
@@ -310,6 +717,37 @@ const TITLES: Record<FilterDialogType, string> = {
   spherize: 'Distort: Spherize / Pinch',
   twirl: 'Distort: Twirl',
   wave: 'Distort: Wave',
+  'tilt-shift': 'Blur: Tilt-Shift / Iris Depth of Field',
+  'lens-flare': 'Render: Lens Flare & Studio Spotlight',
+  crystallize: 'Pixelate: Crystallize (Voronoi)',
+  'poster-edges': 'Stylize: Poster Edges',
+  solarize: 'Stylize: Solarize (Sabattier)',
+  'gradient-map': 'Adjustments: Gradient Map',
+  'color-grading': 'Adjustments: 3-Way Color Grading (Split Tone)',
+  'photo-filter': 'Adjustments: Optical Photo Filter',
+  'comic-screentone': 'Pixelate: Comic / Manga Screentone',
+  kuwahara: 'Stylize: Watercolor / Kuwahara Painterly',
+  glitch: 'Stylize: Glitch & RGB Channel Shift',
+  bloom: 'Lens: Bloom & Dreamy Highlight Glow',
+  'film-halation': 'Lens: Analog Film Halation & Grain',
+  dehaze: 'Lens: Atmospheric Dehaze & Clarity',
+  'polar-coords': 'Distort: Polar Coordinates (Tiny Planet)',
+  kaleidoscope: 'Distort: Kaleidoscope Radial Mirror',
+  'median-despeckle': 'Noise: Median Despeckle (Denoise)',
+  woodcut: 'Stylize: Woodcut / Linocut Engraving',
+  duotone: 'Adjustments: Duotone Print Ink',
+  vibrance: 'Adjustments: Vibrance (Skin-Safe Smart Sat)',
+  risograph: 'Stylize: Risograph 2-Plate Print',
+  'bayer-dither': 'Stylize: Bayer Ordered Retro Dithering',
+  'pencil-sketch': 'Stylize: Graphite Pencil Sketch',
+  'thermal-vision': 'Stylize: Thermal FLIR & Infrared Aerochrome',
+  'lens-distortion': 'Lens: Barrel / Pincushion Distortion Correction',
+  starburst: 'Lens: Optical Starburst Diffraction Spikes',
+  'motion-echo': 'Blur: Motion Echo Velocity Trail',
+  'bilateral-denoise': 'Noise: Bilateral Skin & Surface Denoise',
+  'exposure-offset': 'Adjustments: Cinema Exposure / Offset / Gamma',
+  'temp-tint': 'Adjustments: Temperature & Tint (Kelvin)',
+  'channel-swap': 'Adjustments: Swap RGB Color Channels',
 };
 
 interface FilterModalProps {
@@ -404,10 +842,10 @@ export const FilterModal: React.FC<FilterModalProps> = ({ type, sourceCanvas, on
       role="dialog"
       aria-modal="true"
       aria-label={TITLES[type]}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-[2px] p-4 max-md:items-end max-md:p-0 max-md:bg-black/15 max-md:backdrop-blur-none"
     >
-      <div className="w-full max-w-md bg-[var(--ps-bg-panel)] border border-[var(--ps-border-subtle)] rounded-md shadow-2xl overflow-hidden">
-        <div className="px-4 py-2.5 bg-[var(--ps-bg-panel-header)] border-b border-[var(--ps-border)] flex items-center justify-between">
+      <div className="shoal-modal w-full max-w-md rounded-xl overflow-hidden flex flex-col max-h-[88dvh] max-md:max-w-none max-md:max-h-[58dvh] max-md:rounded-t-2xl max-md:rounded-b-none">
+        <div className="px-4 py-2.5 bg-[var(--ps-bg-panel-header)] border-b border-[var(--ps-border)] flex items-center justify-between shrink-0">
           <h2 className="text-xs font-semibold text-[var(--ps-text)]">{TITLES[type]}</h2>
           <button
             type="button"
@@ -419,12 +857,12 @@ export const FilterModal: React.FC<FilterModalProps> = ({ type, sourceCanvas, on
           </button>
         </div>
 
-        <div className="p-4 space-y-3">
+        <div className="p-4 max-md:p-3 space-y-3 flex-1 min-h-0 overflow-y-auto">
           {/* Live Split/Before Preview */}
           <div className="bg-[var(--ps-bg-app)] border border-[var(--ps-border)] rounded p-2 flex flex-col items-center gap-1.5">
             <canvas
               ref={previewRef}
-              className="max-w-full max-h-[210px] ps-checkerboard border border-black/40 rounded-sm"
+              className="max-w-full max-h-[210px] max-md:max-h-[112px] ps-checkerboard border border-black/40 rounded-sm"
             />
             <div className="w-full flex items-center justify-between text-[10px] text-[var(--ps-text-muted)]">
               <span>Live Filter Preview</span>
@@ -687,10 +1125,522 @@ export const FilterModal: React.FC<FilterModalProps> = ({ type, sourceCanvas, on
                 {slider('Phase Shift', 'angle', 0, 360, 5, '°')}
               </>
             )}
+            {type === 'tilt-shift' && (
+              <div className="space-y-2">
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setParams((prev) => ({ ...prev, tsIrisMode: false }))}
+                    className={`flex-1 py-1 text-[11px] rounded cursor-pointer ${
+                      !params.tsIrisMode ? 'bg-[var(--ps-accent)] text-white font-semibold' : 'bg-[var(--ps-bg-control)]'
+                    }`}
+                  >
+                    Tilt-Shift Band
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setParams((prev) => ({ ...prev, tsIrisMode: true }))}
+                    className={`flex-1 py-1 text-[11px] rounded cursor-pointer ${
+                      params.tsIrisMode ? 'bg-[var(--ps-accent)] text-white font-semibold' : 'bg-[var(--ps-bg-control)]'
+                    }`}
+                  >
+                    Iris Circular Focus
+                  </button>
+                </div>
+                {params.tsIrisMode && slider('Focus Center X', 'tsFocusX', 0, 100, 1, '%')}
+                {slider('Focus Center Y', 'tsFocusY', 0, 100, 1, '%')}
+                {slider('Sharp Focus Band', 'tsBandSize', 5, 70, 1, '%')}
+                {slider('Blur Strength', 'radius', 2, 22, 1, 'px')}
+                {slider('Bokeh Highlight Boost', 'tsBokehBoost', 0, 100, 1, '%')}
+              </div>
+            )}
+            {type === 'lens-flare' && (
+              <div className="space-y-2">
+                <div className="grid grid-cols-3 gap-1">
+                  {(['50mm', 'anamorphic', 'spotlight'] as const).map((st) => (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => setParams((prev) => ({ ...prev, flareStyle: st }))}
+                      className={`py-1 text-[11px] rounded cursor-pointer ${
+                        params.flareStyle === st ? 'bg-[var(--ps-accent)] text-white font-semibold' : 'bg-[var(--ps-bg-control)]'
+                      }`}
+                    >
+                      {st === '50mm' ? '50mm Prime' : st === 'anamorphic' ? 'Anamorphic' : 'Spotlight'}
+                    </button>
+                  ))}
+                </div>
+                {slider('Light Position X', 'flareX', 0, 100, 1, '%')}
+                {slider('Light Position Y', 'flareY', 0, 100, 1, '%')}
+                {slider('Brightness / Intensity', 'flareBrightness', 20, 200, 2, '%')}
+              </div>
+            )}
+            {type === 'crystallize' && (
+              <>
+                {slider('Voronoi Cell Size', 'cellSize', 6, 72, 1, 'px')}
+              </>
+            )}
+            {type === 'poster-edges' && (
+              <>
+                {slider('Edge Thickness', 'peThickness', 1, 10, 1)}
+                {slider('Edge Ink Intensity', 'peIntensity', 1, 10, 1)}
+                {slider('Color Posterization', 'pePosterization', 2, 10, 1)}
+              </>
+            )}
+            {type === 'solarize' && (
+              <>
+                {slider('Solarize Threshold', 'threshold', 10, 245, 1)}
+              </>
+            )}
+            {type === 'gradient-map' && (
+              <div className="space-y-2">
+                <div className="grid grid-cols-3 gap-1">
+                  {GRADIENT_MAP_PRESETS.map((gp) => (
+                    <button
+                      key={gp.id}
+                      type="button"
+                      onClick={() =>
+                        setParams((prev) => ({
+                          ...prev,
+                          gmShadow: gp.shadow,
+                          gmMidtone: gp.midtone,
+                          gmHighlight: gp.highlight,
+                        }))
+                      }
+                      className="p-1 rounded bg-[var(--ps-bg-control)] hover:bg-[var(--ps-bg-control-hover)] text-[10px] text-left cursor-pointer space-y-1"
+                    >
+                      <div
+                        className="h-2.5 w-full rounded-[2px]"
+                        style={{ background: `linear-gradient(90deg, ${gp.shadow}, ${gp.midtone}, ${gp.highlight})` }}
+                      />
+                      <div className="truncate">{gp.name}</div>
+                    </button>
+                  ))}
+                </div>
+                <div className="grid grid-cols-3 gap-2 text-[10.5px]">
+                  <label className="flex items-center gap-1.5">
+                    <span className="text-[var(--ps-text-muted)]">Shadow</span>
+                    <input
+                      type="color"
+                      value={params.gmShadow}
+                      onChange={(e) => setParams((prev) => ({ ...prev, gmShadow: e.target.value }))}
+                      className="w-6 h-5 rounded bg-transparent cursor-pointer"
+                    />
+                  </label>
+                  <label className="flex items-center gap-1.5">
+                    <span className="text-[var(--ps-text-muted)]">Mid</span>
+                    <input
+                      type="color"
+                      value={params.gmMidtone}
+                      onChange={(e) => setParams((prev) => ({ ...prev, gmMidtone: e.target.value }))}
+                      className="w-6 h-5 rounded bg-transparent cursor-pointer"
+                    />
+                  </label>
+                  <label className="flex items-center gap-1.5">
+                    <span className="text-[var(--ps-text-muted)]">High</span>
+                    <input
+                      type="color"
+                      value={params.gmHighlight}
+                      onChange={(e) => setParams((prev) => ({ ...prev, gmHighlight: e.target.value }))}
+                      className="w-6 h-5 rounded bg-transparent cursor-pointer"
+                    />
+                  </label>
+                </div>
+                {slider('Blend Intensity', 'amount', 10, 100, 1, '%')}
+                <label className="flex items-center gap-2 text-[11px] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={params.gmReverse}
+                    onChange={(e) => setParams((prev) => ({ ...prev, gmReverse: e.target.checked }))}
+                  />
+                  <span>Reverse Gradient Ramp</span>
+                </label>
+              </div>
+            )}
+            {type === 'color-grading' && (
+              <div className="space-y-2">
+                <div className="grid grid-cols-3 gap-2 text-[10.5px]">
+                  <label className="flex items-center gap-1.5">
+                    <span className="text-[var(--ps-text-muted)]">Shadows</span>
+                    <input
+                      type="color"
+                      value={params.cgShadowsHex}
+                      onChange={(e) => setParams((prev) => ({ ...prev, cgShadowsHex: e.target.value }))}
+                      className="w-6 h-5 rounded bg-transparent cursor-pointer"
+                    />
+                  </label>
+                  <label className="flex items-center gap-1.5">
+                    <span className="text-[var(--ps-text-muted)]">Midtones</span>
+                    <input
+                      type="color"
+                      value={params.cgMidtonesHex}
+                      onChange={(e) => setParams((prev) => ({ ...prev, cgMidtonesHex: e.target.value }))}
+                      className="w-6 h-5 rounded bg-transparent cursor-pointer"
+                    />
+                  </label>
+                  <label className="flex items-center gap-1.5">
+                    <span className="text-[var(--ps-text-muted)]">Highlights</span>
+                    <input
+                      type="color"
+                      value={params.cgHighlightsHex}
+                      onChange={(e) => setParams((prev) => ({ ...prev, cgHighlightsHex: e.target.value }))}
+                      className="w-6 h-5 rounded bg-transparent cursor-pointer"
+                    />
+                  </label>
+                </div>
+                {slider('Shadows Tint', 'cgShadowsAmt', 0, 100, 1, '%')}
+                {slider('Midtones Tint', 'cgMidtonesAmt', 0, 100, 1, '%')}
+                {slider('Highlights Tint', 'cgHighlightsAmt', 0, 100, 1, '%')}
+                {slider('Tone Balance', 'cgBalance', -100, 100, 1)}
+              </div>
+            )}
+            {type === 'photo-filter' && (
+              <div className="space-y-2">
+                <div className="grid grid-cols-4 gap-1">
+                  {PHOTO_FILTER_PRESETS.map((pf) => (
+                    <button
+                      key={pf.id}
+                      type="button"
+                      onClick={() => setParams((prev) => ({ ...prev, pfHex: pf.hex }))}
+                      className={`px-1.5 py-1 rounded text-[10px] flex items-center gap-1 cursor-pointer border ${
+                        params.pfHex.toLowerCase() === pf.hex.toLowerCase()
+                          ? 'bg-[var(--ps-accent-soft)] border-[var(--ps-accent)] text-white'
+                          : 'bg-[var(--ps-bg-control)] border-transparent text-[var(--ps-text-muted)]'
+                      }`}
+                    >
+                      <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: pf.hex }} />
+                      <span className="truncate">{pf.name.replace(' Filter', '')}</span>
+                    </button>
+                  ))}
+                </div>
+                <label className="flex items-center justify-between text-[11px]">
+                  <span className="text-[var(--ps-text-muted)]">Custom Gel Color</span>
+                  <input
+                    type="color"
+                    value={params.pfHex}
+                    onChange={(e) => setParams((prev) => ({ ...prev, pfHex: e.target.value }))}
+                    className="w-8 h-5 rounded bg-transparent cursor-pointer"
+                  />
+                </label>
+                {slider('Filter Density', 'pfDensity', 5, 100, 1, '%')}
+                <label className="flex items-center gap-2 text-[11px] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={params.pfPreserveLum}
+                    onChange={(e) => setParams((prev) => ({ ...prev, pfPreserveLum: e.target.checked }))}
+                  />
+                  <span>Preserve Luminosity</span>
+                </label>
+              </div>
+            )}
+            {type === 'comic-screentone' && (
+              <div className="space-y-2">
+                <div className="grid grid-cols-4 gap-1">
+                  {(['dots', 'lines', 'crosshatch', 'diamond'] as const).map((pat) => (
+                    <button
+                      key={pat}
+                      type="button"
+                      onClick={() => setParams((prev) => ({ ...prev, stPattern: pat }))}
+                      className={`py-1 rounded text-[10.5px] capitalize cursor-pointer ${
+                        params.stPattern === pat ? 'bg-[var(--ps-accent)] text-white font-semibold' : 'bg-[var(--ps-bg-control)]'
+                      }`}
+                    >
+                      {pat}
+                    </button>
+                  ))}
+                </div>
+                {slider('Dot / Line Pitch', 'stFrequency', 4, 24, 1, 'px')}
+                {slider('Screen Angle', 'angle', 0, 90, 1, '°')}
+                {slider('Ink Contrast', 'contrast', -40, 80, 1)}
+                <label className="flex items-center gap-2 text-[11px] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={params.monochrome}
+                    onChange={(e) => setParams((prev) => ({ ...prev, monochrome: e.target.checked }))}
+                  />
+                  <span>Classic Monochrome Manga Ink</span>
+                </label>
+              </div>
+            )}
+            {type === 'kuwahara' && (
+              <>
+                {slider('Brush Abstraction Radius', 'radius', 1, 7, 1, 'px')}
+                {slider('Watercolor Capillary Edge', 'kwEdgeDarken', 0, 100, 1, '%')}
+              </>
+            )}
+            {type === 'glitch' && (
+              <>
+                {slider('RGB Channel Shift', 'glitchShift', 0, 40, 1, 'px')}
+                {slider('Horizontal Slice Jitter', 'glitchSlice', 0, 100, 1, '%')}
+                {slider('CRT Scanline Intensity', 'glitchScanlines', 0, 100, 1, '%')}
+              </>
+            )}
+            {type === 'bloom' && (
+              <>
+                {slider('Highlight Threshold', 'bloomThreshold', 15, 95, 1, '%')}
+                {slider('Glow Spread Radius', 'radius', 2, 26, 1, 'px')}
+                {slider('Bloom Intensity', 'bloomIntensity', 10, 150, 2, '%')}
+              </>
+            )}
+            {type === 'film-halation' && (
+              <>
+                {slider('Red-Orange Halation Bleed', 'halationAmt', 0, 120, 1, '%')}
+                {slider('Halation Spread', 'radius', 2, 20, 1, 'px')}
+                {slider('Organic 35mm Grain', 'filmGrain', 0, 60, 1, '%')}
+              </>
+            )}
+            {type === 'dehaze' && (
+              <>
+                {slider('Atmospheric Dehaze', 'dehazeAmt', -50, 100, 1)}
+                {slider('Local Midtone Clarity', 'clarityAmt', 0, 100, 1, '%')}
+              </>
+            )}
+            {type === 'polar-coords' && (
+              <div className="grid grid-cols-2 gap-1.5">
+                {(['rect-to-polar', 'polar-to-rect'] as const).map((pm) => (
+                  <button
+                    key={pm}
+                    type="button"
+                    onClick={() => setParams((prev) => ({ ...prev, polarMode: pm }))}
+                    className={`py-1.5 text-[11px] rounded cursor-pointer ${
+                      params.polarMode === pm ? 'bg-[var(--ps-accent)] text-white font-semibold' : 'bg-[var(--ps-bg-control)]'
+                    }`}
+                  >
+                    {pm === 'rect-to-polar' ? 'Rectangular → Polar (Tiny Planet)' : 'Polar → Rectangular (Unwrap)'}
+                  </button>
+                ))}
+              </div>
+            )}
+            {type === 'kaleidoscope' && (
+              <>
+                {slider('Mirror Segments', 'kaleidoSegments', 3, 24, 1)}
+                {slider('Rotation Angle', 'angle', 0, 360, 1, '°')}
+              </>
+            )}
+            {type === 'median-despeckle' && (
+              <>
+                {slider('Median Kernel Radius (1=3×3, 2=5×5, 3=7×7)', 'radius', 1, 3, 1, 'px')}
+              </>
+            )}
+            {type === 'woodcut' && (
+              <>
+                {slider('Carving Groove Pitch', 'cellSize', 3, 16, 1, 'px')}
+                {slider('Woodblock Grain Angle', 'angle', 0, 90, 1, '°')}
+                {slider('Ink Contrast', 'contrast', -40, 80, 1)}
+              </>
+            )}
+            {type === 'duotone' && (
+              <div className="space-y-2">
+                <div className="grid grid-cols-3 gap-1">
+                  {DUOTONE_PRESETS.map((dp) => (
+                    <button
+                      key={dp.id}
+                      type="button"
+                      onClick={() =>
+                        setParams((prev) => ({
+                          ...prev,
+                          duotoneDark: dp.inkDark,
+                          duotoneLight: dp.inkLight,
+                        }))
+                      }
+                      className="p-1 rounded bg-[var(--ps-bg-control)] hover:bg-[var(--ps-bg-control-hover)] text-[10px] text-left cursor-pointer space-y-1"
+                    >
+                      <div
+                        className="h-2.5 w-full rounded-[2px]"
+                        style={{ background: `linear-gradient(90deg, ${dp.inkDark}, ${dp.inkLight})` }}
+                      />
+                      <div className="truncate">{dp.name}</div>
+                    </button>
+                  ))}
+                </div>
+                <div className="grid grid-cols-2 gap-2 text-[10.5px]">
+                  <label className="flex items-center justify-between">
+                    <span className="text-[var(--ps-text-muted)]">Shadow Ink</span>
+                    <input
+                      type="color"
+                      value={params.duotoneDark}
+                      onChange={(e) => setParams((prev) => ({ ...prev, duotoneDark: e.target.value }))}
+                      className="w-7 h-5 rounded bg-transparent cursor-pointer"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between">
+                    <span className="text-[var(--ps-text-muted)]">Highlight Paper</span>
+                    <input
+                      type="color"
+                      value={params.duotoneLight}
+                      onChange={(e) => setParams((prev) => ({ ...prev, duotoneLight: e.target.value }))}
+                      className="w-7 h-5 rounded bg-transparent cursor-pointer"
+                    />
+                  </label>
+                </div>
+                {slider('Ink Gamma Contrast', 'contrast', -50, 70, 1)}
+              </div>
+            )}
+            {type === 'vibrance' && (
+              <>
+                {slider('Smart Vibrance (Skin-Safe)', 'vibranceAmt', -100, 100, 1)}
+                {slider('Global Saturation', 'saturation', -100, 100, 1)}
+              </>
+            )}
+            {type === 'risograph' && (
+              <div className="space-y-2">
+                <div className="grid grid-cols-2 gap-1">
+                  {RISO_PRESETS.map((rp) => (
+                    <button
+                      key={rp.id}
+                      type="button"
+                      onClick={() => setParams((prev) => ({ ...prev, risoInk1: rp.inkA, risoInk2: rp.inkB }))}
+                      className="p-1.5 rounded bg-[var(--ps-bg-control)] hover:bg-[var(--ps-bg-control-hover)] text-[10px] flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <span className="flex shrink-0">
+                        <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: rp.inkA }} />
+                        <span className="w-2.5 h-2.5 rounded-full -ml-1" style={{ backgroundColor: rp.inkB }} />
+                      </span>
+                      <span className="truncate">{rp.name}</span>
+                    </button>
+                  ))}
+                </div>
+                <div className="grid grid-cols-2 gap-2 text-[10.5px]">
+                  <label className="flex items-center justify-between">
+                    <span className="text-[var(--ps-text-muted)]">Plate 1 Ink</span>
+                    <input type="color" value={params.risoInk1} onChange={(e) => set('risoInk1', e.target.value)} className="w-7 h-5 rounded bg-transparent cursor-pointer" />
+                  </label>
+                  <label className="flex items-center justify-between">
+                    <span className="text-[var(--ps-text-muted)]">Plate 2 Ink</span>
+                    <input type="color" value={params.risoInk2} onChange={(e) => set('risoInk2', e.target.value)} className="w-7 h-5 rounded bg-transparent cursor-pointer" />
+                  </label>
+                </div>
+                {slider('Plate Misregistration', 'risoShiftX', 0, 16, 1, 'px')}
+                {slider('Soy Paper Grain', 'risoGrain', 0, 80, 1, '%')}
+              </div>
+            )}
+            {type === 'bayer-dither' && (
+              <div className="space-y-2">
+                <div className="grid grid-cols-3 gap-1">
+                  {(Object.keys(DITHER_PALETTES) as DitherPaletteId[]).map((pid) => (
+                    <button
+                      key={pid}
+                      type="button"
+                      onClick={() => set('ditherPalette', pid)}
+                      className={`py-1 px-1.5 rounded text-[10px] cursor-pointer truncate ${
+                        params.ditherPalette === pid ? 'bg-[var(--ps-accent)] text-white font-semibold' : 'bg-[var(--ps-bg-control)]'
+                      }`}
+                    >
+                      {DITHER_PALETTES[pid].name}
+                    </button>
+                  ))}
+                </div>
+                {slider('Bayer Matrix Spread', 'ditherStrength', 15, 100, 1, '%')}
+              </div>
+            )}
+            {type === 'pencil-sketch' && (
+              <>
+                {slider('Graphite Contour Weight', 'pencilEdge', 10, 100, 1, '%')}
+                {slider('Diagonal Cross-Hatching', 'pencilHatch', 0, 100, 1, '%')}
+                {slider('Graphite Purity (vs Color)', 'pencilPaper', 0, 100, 1, '%')}
+              </>
+            )}
+            {type === 'thermal-vision' && (
+              <div className="space-y-2">
+                <div className="grid grid-cols-2 gap-1.5">
+                  {(['flir', 'aerochrome'] as const).map((pal) => (
+                    <button
+                      key={pal}
+                      type="button"
+                      onClick={() => set('thermalPalette', pal)}
+                      className={`py-1.5 text-[11px] rounded cursor-pointer ${
+                        params.thermalPalette === pal ? 'bg-[var(--ps-accent)] text-white font-semibold' : 'bg-[var(--ps-bg-control)]'
+                      }`}
+                    >
+                      {pal === 'flir' ? 'FLIR Thermal Camera' : 'Kodak Aerochrome IR'}
+                    </button>
+                  ))}
+                </div>
+                {slider('False-Color Intensity', 'thermalContrast', 10, 100, 1, '%')}
+              </div>
+            )}
+            {type === 'lens-distortion' && (
+              <>
+                {slider('Distortion (−Pincushion / +Barrel)', 'lensStrength', -100, 100, 1)}
+                {slider('Edge Zoom Scale', 'lensScale', 70, 140, 1, '%')}
+              </>
+            )}
+            {type === 'starburst' && (
+              <div className="space-y-2">
+                <div className="grid grid-cols-3 gap-1">
+                  {([4, 6, 8] as const).map((pts) => (
+                    <button
+                      key={pts}
+                      type="button"
+                      onClick={() => set('starPoints', pts)}
+                      className={`py-1 text-[11px] rounded cursor-pointer ${
+                        params.starPoints === pts ? 'bg-[var(--ps-accent)] text-white font-semibold' : 'bg-[var(--ps-bg-control)]'
+                      }`}
+                    >
+                      {pts}-Point Star
+                    </button>
+                  ))}
+                </div>
+                {slider('Highlight Threshold', 'starThreshold', 40, 98, 1, '%')}
+                {slider('Ray Length', 'starLength', 6, 60, 1, 'px')}
+                {slider('Diffraction Intensity', 'starIntensity', 10, 150, 1, '%')}
+              </div>
+            )}
+            {type === 'motion-echo' && (
+              <>
+                {slider('Echo Ghost Copies', 'echoCopies', 2, 8, 1)}
+                {slider('Trail Distance', 'distance', 4, 80, 1, 'px')}
+                {slider('Trail Angle', 'angle', 0, 360, 1, '°')}
+                {slider('Trail Persistence', 'echoDecay', 20, 90, 1, '%')}
+              </>
+            )}
+            {type === 'bilateral-denoise' && (
+              <>
+                {slider('Spatial Radius', 'radius', 1, 4, 1, 'px')}
+                {slider('Edge-Preserve Tolerance', 'bilateralSigmaColor', 8, 80, 1)}
+              </>
+            )}
+            {type === 'exposure-offset' && (
+              <>
+                {slider('Exposure (EV Stops)', 'exposureEv', -4, 4, 0.05, ' EV')}
+                {slider('Black Offset', 'exposureOffset', -0.25, 0.25, 0.005)}
+                {slider('Gamma Correction', 'exposureGamma', 0.2, 3.0, 0.05)}
+              </>
+            )}
+            {type === 'temp-tint' && (
+              <>
+                {slider('Temperature (Cool Blue — Warm Amber)', 'kelvinTemp', -100, 100, 1)}
+                {slider('Tint (Green — Magenta)', 'kelvinTint', -100, 100, 1)}
+              </>
+            )}
+            {type === 'channel-swap' && (
+              <div className="grid grid-cols-2 gap-1.5">
+                {(
+                  [
+                    ['bgr', 'Swap R ↔ B (BGR)'],
+                    ['rbg', 'Swap G ↔ B (RBG)'],
+                    ['grb', 'Swap R ↔ G (GRB)'],
+                    ['gbr', 'Cycle RGB → GBR'],
+                    ['brg', 'Cycle RGB → BRG'],
+                  ] as Array<[ChannelSwapOrder, string]>
+                ).map(([m, lbl]) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => set('channelSwapMode', m)}
+                    className={`py-1.5 px-2 text-[11px] rounded cursor-pointer ${
+                      params.channelSwapMode === m ? 'bg-[var(--ps-accent)] text-white font-semibold' : 'bg-[var(--ps-bg-control)]'
+                    }`}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         </div>
 
-        <div className="px-4 py-2.5 bg-[var(--ps-bg-panel-header)] border-t border-[var(--ps-border)] flex items-center justify-between gap-2">
+        <div className="px-4 py-2.5 bg-[var(--ps-bg-panel-header)] border-t border-[var(--ps-border)] flex items-center justify-between gap-2 shrink-0">
           <button
             type="button"
             onClick={() => setParams(getInitialParams(type))}

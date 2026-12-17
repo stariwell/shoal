@@ -19,32 +19,38 @@ const MOBILE_PHONE_UA_RE =
   /Android.*Mobile|iPhone|iPod|Windows Phone|BlackBerry|IEMobile|Opera Mini|webOS|Mobile Safari/i;
 const TABLET_UA_RE = /iPad|Android(?!.*Mobile)|Tablet|PlayBook|Silk/i;
 
-export function detectMobileBrowser(env: DeviceEnvSnapshot): boolean {
+export type TouchDeviceFormFactor = 'phone' | 'tablet' | 'desktop';
+
+export function detectTouchDeviceMode(env: DeviceEnvSnapshot): TouchDeviceFormFactor {
   const width = Math.max(0, env.width);
   const height = Math.max(0, env.height);
   const minDim = Math.min(width, height);
 
-  // 1. Narrow mobile viewport (< 768px) always activates mobile touch studio
-  if (width > 0 && width < 768) {
-    return true;
-  }
-
-  // 2. Mobile smartphone browser UA (even rotated to landscape, e.g. 844×390 or 932×430)
+  // 1. Smartphones (portrait or rotated landscape)
   if (MOBILE_PHONE_UA_RE.test(env.userAgent)) {
-    return true;
+    return 'phone';
+  }
+  if (width > 0 && width < 640) {
+    return 'phone';
   }
 
-  // 3. Touch tablet browsers (iPad / Android tablet) in compact portrait or narrow split-screen
-  if (TABLET_UA_RE.test(env.userAgent) && width < 960) {
-    return true;
+  // 2. Tablets (iPad, Android Tablet, iPadOS Safari reporting desktop UA with coarse touch pointer)
+  if (TABLET_UA_RE.test(env.userAgent) && width <= 1366) {
+    return 'tablet';
+  }
+  if (env.coarsePointer && env.maxTouchPoints > 0 && width <= 1366) {
+    return minDim < 520 ? 'phone' : 'tablet';
+  }
+  // Responsive narrow tablet / split-screen breakpoint
+  if (width > 0 && width < 1024) {
+    return width < 768 ? 'phone' : 'tablet';
   }
 
-  // 4. Coarse-pointer touch-first browsers (e.g. modern iPadOS Safari reporting desktop UA)
-  if (env.coarsePointer && env.maxTouchPoints > 0 && (width < 900 || minDim < 520)) {
-    return true;
-  }
+  return 'desktop';
+}
 
-  return false;
+export function detectMobileBrowser(env: DeviceEnvSnapshot): boolean {
+  return detectTouchDeviceMode(env) !== 'desktop';
 }
 
 export function readBrowserDeviceEnv(): DeviceEnvSnapshot {

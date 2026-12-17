@@ -5,6 +5,7 @@ export type WorkspacePresetId =
   | 'illustration'
   | 'photography'
   | 'vector'
+  | 'animation'
   | 'minimal';
 
 export const MIN_TOOLBAR_WIDTH = 34;
@@ -146,6 +147,25 @@ export const WORKSPACE_PRESETS: WorkspacePresetMeta[] = [
       collapsedSections: {},
       hiddenSections: [],
       showFloatingBar: true,
+      showOptionsBar: true,
+      showStatusBar: true,
+    },
+  },
+  {
+    id: 'animation',
+    name: 'Animation & Rigging',
+    subtitle: 'Streamlined 2D timeline, Auto-Rigger, IK & Weight Painter studio',
+    layout: {
+      presetId: 'animation',
+      toolbarSide: 'left',
+      inspectorSide: 'right',
+      toolbarWidth: 44,
+      inspectorWidth: 304,
+      sectionHeights: { 'inspector-brush': 380 },
+      dockOrder: ['inspector-brush', 'layers-history', 'navigator-color'],
+      collapsedSections: { 'navigator-color': true },
+      hiddenSections: ['navigator-color'],
+      showFloatingBar: false,
       showOptionsBar: true,
       showStatusBar: true,
     },

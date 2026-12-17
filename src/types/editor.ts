@@ -1,9 +1,35 @@
 export type CursorStyle =
+  | 'brush-tip-preview'
   | 'brush-outline'
   | 'brush-outline-dot'
   | 'brush-outline-cross'
+  | 'brush-full-crosshair'
+  | 'triangle-nib'
+  | 'diamond-reticle'
   | 'precise-crosshair'
   | 'minimal-dot';
+
+export interface CursorOptions {
+  /** Show exact semi-transparent live brush dab imprint under cursor */
+  showImprint: boolean;
+  /** Imprint opacity 0..75 (%) */
+  imprintOpacity: number;
+  /** Show 4 outer cardinal compass ticks around the brush silhouette */
+  showCompassTicks: boolean;
+  /** Show crisp center pinpoint dot */
+  showCenterDot: boolean;
+  /** Custom cursor accent color hex */
+  accentColor: string;
+  /** Show subtle live size & angle micro-badge beside cursor */
+  showLiveMetrics: boolean;
+}
+
+export type SafeFrameGuide =
+  | 'none'
+  | 'broadcast-16-9'
+  | 'reels-9-16'
+  | 'portrait-4-5'
+  | 'print-bleed-3mm';
 
 export type DocumentUnit = 'px' | 'in' | 'cm' | 'mm' | 'pt' | 'pc';
 export type ResolutionUnit = 'ppi' | 'ppcm';
@@ -19,16 +45,22 @@ export type ToolId =
   | 'marquee-ellipse'
   | 'lasso'
   | 'lasso-poly'
+  | 'lasso-magnetic'
   | 'magic-wand'
   | 'quick-select'
   | 'crop'
   | 'eyedropper'
   | 'measure'
   | 'healing'
+  | 'patch'
+  | 'red-eye'
   | 'brush'
   | 'pencil'
+  | 'color-replace'
+  | 'history-brush'
   | 'clone'
   | 'eraser'
+  | 'bg-eraser'
   | 'bucket'
   | 'gradient'
   | 'blur-tool'
@@ -51,6 +83,14 @@ export type ToolId =
 
 export type SymmetryMode = 'none' | 'vertical' | 'horizontal' | 'quad' | 'radial6' | 'radial8' | 'snowflake';
 
+export interface Point2D {
+  x: number;
+  y: number;
+}
+
+export type TransformMode = 'affine' | 'perspective' | 'mesh';
+export type WarpPresetId = 'custom' | 'arc' | 'flag' | 'bulge' | 'tilt' | 'cylinder';
+
 export interface FreeTransformState {
   layerId: string;
   x: number;
@@ -60,6 +100,12 @@ export interface FreeTransformState {
   scaleX: number;
   scaleY: number;
   rotationDeg: number;
+  mode?: TransformMode;
+  /** Normalized 4-corner quad offsets (TL, TR, BR, BL) in layer-local coordinates (0..width, 0..height) */
+  corners?: [Point2D, Point2D, Point2D, Point2D];
+  /** 16 control points (4x4 lattice defining 3x3 Bezier mesh) in layer-local coordinates */
+  meshPoints?: Point2D[];
+  warpPreset?: WarpPresetId;
 }
 
 export interface TracingReferenceState {
@@ -112,10 +158,58 @@ export type BrushTextureId =
   | 'none'
   | 'canvas'
   | 'watercolor-paper'
-  | 'rough-grain'
+  | 'rough-watercolor'
+  | 'fabriano'
+  | 'arches'
+  | 'hot-press'
   | 'linen'
+  | 'belgian-linen'
+  | 'laid-pastel'
+  | 'washi'
+  | 'rough-grain'
   | 'halftone'
   | 'noise';
+
+export type CanvasPaperPresetId =
+  | 'smooth-studio'
+  | 'cold-press-300'
+  | 'rough-watercolor-640'
+  | 'fabriano-artistico'
+  | 'arches-cotton'
+  | 'hot-press-satin'
+  | 'oil-canvas'
+  | 'belgian-linen'
+  | 'laid-pastel'
+  | 'japanese-washi';
+
+export interface CanvasPaperSettings {
+  presetId: CanvasPaperPresetId;
+  strength: number; // 0..100 tooth contrast & relief visibility
+  scale: number; // 50..250 (%) grain tiling scale
+  tintStrength: number; // 0..100 (%) warm archival paper tone blend
+  reliefLight: number; // 0..100 (%) directional raking light highlight/shadow
+  coupleWithBrushes: boolean; // Auto-feed active paper heightmap into watercolor granulation & dry brushes
+}
+
+export type PerspectiveGridMode = 'none' | '1-point' | '2-point' | '3-point' | 'isometric';
+
+export interface PerspectiveGridState {
+  mode: PerspectiveGridMode;
+  horizonY: number; // 0.1..0.9 normalized doc height
+  vp1X: number; // -0.5..1.5 normalized doc width
+  vp2X: number; // -0.5..1.5 normalized doc width
+  vp3Y: number; // -0.6..1.8 normalized doc height (3-point zenith/nadir)
+  density: number; // 6..24 rays per vanishing point
+  opacity: number; // 10..90 (%)
+  color: string;
+}
+
+export interface LayerComp {
+  id: string;
+  name: string;
+  createdAt: string;
+  layerStates: Record<string, { visible: boolean; opacity: number; x: number; y: number }>;
+}
 
 export interface BrushSettings {
   presetId?: string;
@@ -172,6 +266,39 @@ export interface BrushSettings {
   bristleStreaks?: number; // 0-100 (%) Independent multi-bristle pigment filament carry
   smudgeStrength?: number; // 0-100 (%) Spatial pixel smear blending during wet strokes
   waterDiffusion?: number; // 0-100 (%) Rebelle 5 wet-on-wet watercolor capillary bloom
+  // Procreate Stabilization & StreamLine
+  streamline?: number; // 0-100 (%) Procreate StreamLine smooth curve pulling
+  motionFiltering?: number; // 0-100 (%) Procreate Motion Filtering wobble damping
+}
+
+export interface ProcreateQuickMenuSlot {
+  id: string;
+  label: string;
+  action:
+    | 'new-layer'
+    | 'clear-layer'
+    | 'flip-horizontal'
+    | 'flip-vertical'
+    | 'copy-canvas'
+    | 'alpha-lock'
+    | 'reference-layer'
+    | 'drawing-assist'
+    | 'merge-down'
+    | 'invert-layer'
+    | 'fit-screen'
+    | 'eyedropper';
+}
+
+export interface ProcreatePrefs {
+  colorDropThreshold: number; // 0..100 (%)
+  dynamicBrushScaling: boolean;
+  eyedropperHoldDelayMs: number; // 150..800
+  twoFingerUndo: boolean;
+  threeFingerRedo: boolean;
+  showBrushCursor: boolean;
+  canvasBgColor: string;
+  canvasBgVisible: boolean;
+  quickMenuSlots: ProcreateQuickMenuSlot[];
 }
 
 export interface VectorAnchor {
@@ -200,6 +327,12 @@ export interface VectorShape {
   closed?: boolean;
 }
 
+export type VectorBooleanOp = 'unite' | 'subtract' | 'intersect' | 'exclude';
+
+export type TextWarpStyle = 'none' | 'arc' | 'arch' | 'wave' | 'flag' | 'bulge' | 'rise';
+
+export type TextPathMode = 'none' | 'circle' | 'arc-up' | 'arc-down' | 'wave' | 'vector-layer';
+
 export interface TextLayerData {
   content: string;
   fontFamily: string;
@@ -212,6 +345,17 @@ export interface TextLayerData {
   lineHeight: number;
   x: number;
   y: number;
+  warpStyle?: TextWarpStyle;
+  warpBend?: number; // -100..100
+  /** Text-on-a-Path layout settings */
+  pathMode?: TextPathMode;
+  pathLayerId?: string;
+  pathRadius?: number; // 60..800 px for circle/arc/wave
+  pathOffset?: number; // -100..100 (%) start position along curve
+  pathFlip?: boolean; // flip text to inner/opposite side of curve
+  baselineShift?: number; // -40..40 px perpendicular offset
+  strokeColor?: string;
+  strokeWidth?: number; // 0..16 px
 }
 
 export interface LayerEffects {
@@ -239,6 +383,77 @@ export interface LayerEffects {
     color: string;
     opacity: number;
   };
+  innerShadow?: {
+    enabled: boolean;
+    color: string;
+    blur: number;
+    offsetX: number;
+    offsetY: number;
+    opacity: number;
+  };
+  innerGlow?: {
+    enabled: boolean;
+    color: string;
+    blur: number;
+    opacity: number;
+  };
+  bevelEmboss?: {
+    enabled: boolean;
+    depth: number; // 1..24
+    angleDeg: number; // 0..360
+    highlightColor: string;
+    shadowColor: string;
+    opacity: number; // 0..100
+  };
+  gradientOverlay?: {
+    enabled: boolean;
+    colorStart: string;
+    colorEnd: string;
+    angleDeg: number;
+    opacity: number;
+  };
+  satin?: {
+    enabled: boolean;
+    color: string;
+    angleDeg: number;
+    distance: number; // 1..40
+    blur: number; // 1..40
+    opacity: number; // 0..100
+    invert?: boolean;
+  };
+  patternOverlay?: {
+    enabled: boolean;
+    presetId: PatternPresetId;
+    scale: number; // 25..300 (%)
+    opacity: number; // 0..100
+  };
+}
+
+export type ProofMode =
+  | 'none'
+  | 'protanopia'
+  | 'deuteranopia'
+  | 'tritanopia'
+  | 'achromatopsia'
+  | 'cmyk-gamut';
+
+export type PatternPresetId =
+  | 'checker'
+  | 'stripes'
+  | 'dots'
+  | 'brick'
+  | 'crosshatch'
+  | 'hex'
+  | 'paper-weave'
+  | 'halftone-dots';
+
+export interface SavedSelectionChannel {
+  id: string;
+  name: string;
+  width: number;
+  height: number;
+  mask: Uint8Array;
+  createdAt: string;
 }
 
 export type AdjustmentKind =
@@ -292,6 +507,44 @@ export interface LayerBlendIf {
   whiteMax: number;
 }
 
+export interface SmartFilterNode {
+  id: string;
+  filterType: FilterDialogType;
+  label: string;
+  enabled: boolean;
+  opacity: number; // 0..100
+  params: Record<string, number | string | boolean>;
+}
+
+export interface SmartObjectData {
+  /** Immutable original source pixel snapshot (PNG dataURL) */
+  sourceDataUrl: string;
+  sourceWidth: number;
+  sourceHeight: number;
+  sourceType: 'raster' | 'vector' | 'text';
+  filters: SmartFilterNode[];
+  /** Monotonic revision counter to invalidate compositor cache */
+  revision: number;
+}
+
+export type AnimationLoopMode = 'loop' | 'ping-pong' | 'once';
+
+export interface AnimationState {
+  enabled: boolean;
+  playing: boolean;
+  fps: number; // 6..60
+  loopMode: AnimationLoopMode;
+  activeFrameIndex: number;
+  onionSkinEnabled: boolean;
+  onionPrevCount: number; // 0..4
+  onionNextCount: number; // 0..4
+  onionOpacity: number; // 10..80 (%)
+  pinnedBgLayerId: string | null;
+  pinnedFgLayerId: string | null;
+  /** Optional per-layer hold duration in frames (default 1) */
+  frameHolds: Record<string, number>;
+}
+
 export interface Layer {
   id: string;
   name: string;
@@ -301,8 +554,11 @@ export interface Layer {
   positionLocked?: boolean;
   alphaLock?: boolean;
   clippingMask?: boolean;
+  isReference?: boolean;
+  drawingAssisted?: boolean;
   colorTag?: LayerColorTag;
   blendIf?: LayerBlendIf;
+  linkedGroupId?: string;
   parentId?: string;
   expanded?: boolean;
   opacity: number; // 0-100
@@ -319,8 +575,13 @@ export interface Layer {
   vectorShapes?: VectorShape[];
   textData?: TextLayerData;
   adjustment?: AdjustmentLayerData;
+  smartObject?: SmartObjectData;
   effects: LayerEffects;
   thumbnail?: string;
+  /** Shared workspace ownership metadata so each collaborator owns their own layers */
+  ownerId?: string;
+  ownerName?: string;
+  ownerColor?: string;
 }
 
 export interface SelectionRegion {
@@ -357,8 +618,11 @@ export interface SerializedLayer {
   positionLocked?: boolean;
   alphaLock?: boolean;
   clippingMask?: boolean;
+  isReference?: boolean;
+  drawingAssisted?: boolean;
   colorTag?: LayerColorTag;
   blendIf?: LayerBlendIf;
+  linkedGroupId?: string;
   parentId?: string;
   expanded?: boolean;
   opacity: number;
@@ -374,7 +638,11 @@ export interface SerializedLayer {
   vectorShapes?: VectorShape[];
   textData?: TextLayerData;
   adjustment?: AdjustmentLayerData;
+  smartObject?: SmartObjectData;
   effects: LayerEffects;
+  ownerId?: string;
+  ownerName?: string;
+  ownerColor?: string;
 }
 
 export type ExportFormat =
@@ -389,7 +657,68 @@ export type ExportFormat =
   | 'tga'
   | 'ico'
   | 'pdf'
-  | 'svg';
+  | 'svg'
+  | 'gif'
+  | 'apng'
+  | 'webm'
+  | 'spritesheet-atlas'
+  | 'png-sequence-zip'
+  | 'rig-json';
+
+export type RigTemplateId = 'biped' | 'quadruped' | 'chain';
+export type RigToolMode = 'pose' | 'ik' | 'weight-paint' | 'add-bone';
+export type RigWeightPaintMode = 'add' | 'subtract' | 'smooth';
+
+export interface RigBone {
+  id: string;
+  name: string;
+  parentId: string | null;
+  /** Bind-pose start point in document pixels */
+  bindX: number;
+  bindY: number;
+  /** Bind-pose length in pixels */
+  length: number;
+  /** Bind-pose world angle in radians */
+  bindAngle: number;
+  /** Local rotation delta relative to bind pose (radians) */
+  poseRotation: number;
+  /** Root translation delta (only meaningful on root bones) */
+  poseOffsetX: number;
+  poseOffsetY: number;
+  /** Display color for bone & weight heatmap accent */
+  color: string;
+}
+
+export interface RigMeshWeights {
+  cols: number;
+  rows: number;
+  /** Bounding box of the rigged layer in document pixels */
+  boundsX: number;
+  boundsY: number;
+  boundsW: number;
+  boundsH: number;
+  /**
+   * Flat array of length (cols + 1) * (rows + 1) * boneCount
+   * Stored vertex-major: weights[vertexIdx * boneCount + boneIdx] in [0..1]
+   */
+  values: number[];
+}
+
+export interface RigPoseKeyframe {
+  id: string;
+  name: string;
+  frameIndex: number;
+  boneRotations: Record<string, { rotation: number; offsetX: number; offsetY: number }>;
+}
+
+export interface RigSkeleton {
+  id: string;
+  layerId: string;
+  template: RigTemplateId;
+  bones: RigBone[];
+  weights: RigMeshWeights;
+  keyframes: RigPoseKeyframe[];
+}
 
 export interface SerializedProject {
   id: string;
@@ -404,7 +733,17 @@ export interface SerializedProject {
   updatedAt: string;
 }
 
-export type UITheme = 'dark' | 'darkest' | 'tidal' | 'nordic' | 'ember' | 'forest' | 'medium' | 'light';
+export type UITheme =
+  | 'dark'
+  | 'darkest'
+  | 'tidal'
+  | 'nordic'
+  | 'ember'
+  | 'forest'
+  | 'obsidian-rose'
+  | 'medium'
+  | 'porcelain'
+  | 'light';
 export type LocaleCode = 'en' | 'es' | 'fr' | 'de' | 'ja' | 'zh';
 
 export interface ShortcutBinding {
@@ -423,7 +762,21 @@ export interface CollaboratorPresence {
   color: string;
   tool: string;
   cursor: { x: number; y: number } | null;
+  isDrawing?: boolean;
+  brushSize?: number;
   activeLayerId: string | null;
+  uiCursor?: { normX: number; normY: number; target?: string; panel?: string } | null;
+  lastClick?: { normX: number; normY: number; target?: string; label?: string; ts: number } | null;
+}
+
+export interface SharedLayerOwnerSummary {
+  id: string; // '__shared__' for shared/unowned layers, or collaborator clientId
+  name: string;
+  color: string;
+  layerCount: number;
+  isSelf: boolean;
+  isOnline: boolean;
+  hidden: boolean;
 }
 
 export interface CollabChatMessage {
@@ -475,6 +828,37 @@ export type FilterDialogType =
   | 'spherize'
   | 'twirl'
   | 'wave'
+  | 'tilt-shift'
+  | 'lens-flare'
+  | 'crystallize'
+  | 'poster-edges'
+  | 'solarize'
+  | 'gradient-map'
+  | 'color-grading'
+  | 'photo-filter'
+  | 'comic-screentone'
+  | 'kuwahara'
+  | 'glitch'
+  | 'bloom'
+  | 'film-halation'
+  | 'dehaze'
+  | 'polar-coords'
+  | 'kaleidoscope'
+  | 'median-despeckle'
+  | 'woodcut'
+  | 'duotone'
+  | 'vibrance'
+  | 'risograph'
+  | 'bayer-dither'
+  | 'pencil-sketch'
+  | 'thermal-vision'
+  | 'lens-distortion'
+  | 'starburst'
+  | 'motion-echo'
+  | 'bilateral-denoise'
+  | 'exposure-offset'
+  | 'temp-tint'
+  | 'channel-swap'
   | 'brightness-contrast'
   | 'hue-saturation'
   | 'levels'
@@ -526,5 +910,66 @@ export function createDefaultLayerEffects(): LayerEffects {
       color: '#38bdf8',
       opacity: 60,
     },
+    innerShadow: {
+      enabled: false,
+      color: '#000000',
+      blur: 10,
+      offsetX: 3,
+      offsetY: 4,
+      opacity: 55,
+    },
+    innerGlow: {
+      enabled: false,
+      color: '#fde047',
+      blur: 14,
+      opacity: 55,
+    },
+    bevelEmboss: {
+      enabled: false,
+      depth: 5,
+      angleDeg: 135,
+      highlightColor: '#ffffff',
+      shadowColor: '#000000',
+      opacity: 55,
+    },
+    gradientOverlay: {
+      enabled: false,
+      colorStart: '#38bdf8',
+      colorEnd: '#a855f7',
+      angleDeg: 135,
+      opacity: 65,
+    },
+    satin: {
+      enabled: false,
+      color: '#1e1b4b',
+      angleDeg: 19,
+      distance: 11,
+      blur: 14,
+      opacity: 45,
+      invert: true,
+    },
+    patternOverlay: {
+      enabled: false,
+      presetId: 'dots',
+      scale: 100,
+      opacity: 45,
+    },
+  };
+}
+
+export function createDefaultAnimationState(): AnimationState {
+  return {
+    enabled: false,
+    playing: false,
+    fps: 12,
+    loopMode: 'loop',
+    activeFrameIndex: 0,
+    onionSkinEnabled: true,
+    onionPrevCount: 2,
+    onionNextCount: 1,
+    onionOpacity: 38,
+    pinnedBgLayerId: null,
+    pinnedFgLayerId: null,
+    frameHolds: {},
   };
 }

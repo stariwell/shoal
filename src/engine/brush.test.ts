@@ -137,15 +137,27 @@ describe('Brush Engine — Pure Math & Dynamics', () => {
     assert.equal(parseBrushPack(JSON.stringify({ brushes: [{ invalid: true }] })), null);
   });
 
-  it('BRUSH_PRESETS contains 26 curated presets across 5 categories with unique IDs', () => {
-    assert.equal(BRUSH_PRESETS.length, 26);
+  it('BRUSH_PRESETS contains all curated & Procreate presets across 11 categories with unique IDs', () => {
+    assert.ok(BRUSH_PRESETS.length >= 63, `Expected at least 63 presets, got ${BRUSH_PRESETS.length}`);
     const ids = new Set(BRUSH_PRESETS.map((p) => p.id));
-    assert.equal(ids.size, 26);
+    assert.equal(ids.size, BRUSH_PRESETS.length);
 
     const categories = new Set(BRUSH_PRESETS.map((p) => p.category));
     assert.deepEqual(
       [...categories].sort(),
-      ['FX & Texture', 'Inking', 'Oil & Wet', 'Sketch', 'Watercolor'],
+      [
+        'Airbrushing',
+        'Artistic',
+        'Calligraphy',
+        'Charcoal',
+        'FX & Texture',
+        'Inking',
+        'Luminance',
+        'Oil & Wet',
+        'Organic',
+        'Sketch',
+        'Watercolor',
+      ],
     );
 
     for (const preset of BRUSH_PRESETS) {

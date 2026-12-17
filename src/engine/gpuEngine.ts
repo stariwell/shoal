@@ -272,6 +272,7 @@ export class GpuDisplayPresenter {
   // WebGPU state
   private gpuDevice: any = null;
   private gpuContext: any = null;
+  private gpuFormat: any = null;
   private gpuPipeline: any = null;
   private gpuSampler: any = null;
   private gpuTexture: any = null;
@@ -282,6 +283,7 @@ export class GpuDisplayPresenter {
   private gl: WebGL2RenderingContext | null = null;
   private glProgram: WebGLProgram | null = null;
   private glTex: WebGLTexture | null = null;
+  private glTexLoc: WebGLUniformLocation | null = null;
   private glChannelsLoc: WebGLUniformLocation | null = null;
   private glTexInitialized = false;
 
@@ -371,6 +373,7 @@ export class GpuDisplayPresenter {
 
       this.gpuDevice = device;
       this.gpuContext = ctx;
+      this.gpuFormat = format;
       this.gpuPipeline = pipeline;
       this.gpuSampler = sampler;
       this.gpuUniformBuf = uniformBuf;
@@ -390,7 +393,7 @@ export class GpuDisplayPresenter {
         premultipliedAlpha: true,
         preserveDrawingBuffer: true,
         powerPreference: 'high-performance',
-        desynchronized: true,
+        desynchronized: false,
       } as WebGLContextAttributes);
       if (!gl) return false;
       gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
@@ -419,6 +422,7 @@ export class GpuDisplayPresenter {
 
       const tex = gl.createTexture();
       if (!tex) return false;
+      gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, tex);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
@@ -428,6 +432,7 @@ export class GpuDisplayPresenter {
       this.gl = gl;
       this.glProgram = prog;
       this.glTex = tex;
+      this.glTexLoc = gl.getUniformLocation(prog, 'uTex');
       this.glChannelsLoc = gl.getUniformLocation(prog, 'uChannels');
       this.glTexInitialized = false;
       return true;
@@ -457,6 +462,17 @@ export class GpuDisplayPresenter {
       this.width = w;
       this.height = h;
       this.glTexInitialized = false;
+      if (this.backend === 'webgpu' && this.gpuContext && this.gpuDevice && this.gpuFormat) {
+        try {
+          this.gpuContext.configure({
+            device: this.gpuDevice,
+            format: this.gpuFormat,
+            alphaMode: 'premultiplied',
+          });
+        } catch {
+          // ignore
+        }
+      }
       if (this.gpuTexture) {
         try {
           this.gpuTexture.destroy();
@@ -551,6 +567,7 @@ export class GpuDisplayPresenter {
     if (!gl || gl.isContextLost() || !this.glProgram || !this.glTex) return false;
     try {
       gl.viewport(0, 0, w, h);
+      gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, this.glTex);
       gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
       if (!this.glTexInitialized) {
@@ -563,6 +580,9 @@ export class GpuDisplayPresenter {
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
       gl.useProgram(this.glProgram);
+      if (this.glTexLoc) {
+        gl.uniform1i(this.glTexLoc, 0);
+      }
       if (this.glChannelsLoc) {
         gl.uniform4f(
           this.glChannelsLoc,

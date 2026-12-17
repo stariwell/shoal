@@ -58,6 +58,7 @@ export interface CoWLayerMeta {
   vectorShapes?: Layer['vectorShapes'];
   textData?: Layer['textData'];
   adjustment?: Layer['adjustment'];
+  smartObject?: Layer['smartObject'];
   effects: Layer['effects'];
   thumbnail?: string;
   /** Shared immutable reference to canvas pixel state (only cloned when mutated!) */
@@ -183,6 +184,7 @@ export function createCoWEntry(
       vectorShapes: l.vectorShapes ? JSON.parse(JSON.stringify(l.vectorShapes)) : undefined,
       textData: l.textData ? { ...l.textData } : undefined,
       adjustment: l.adjustment ? { ...l.adjustment } : undefined,
+      smartObject: l.smartObject ? JSON.parse(JSON.stringify(l.smartObject)) : undefined,
       effects: JSON.parse(JSON.stringify(l.effects)),
       thumbnail: l.thumbnail,
       canvasRef,
@@ -228,6 +230,7 @@ export function restoreFromCoWEntry(entry: HistoryMemoryEntry): Layer[] {
     vectorShapes: m.vectorShapes ? JSON.parse(JSON.stringify(m.vectorShapes)) : undefined,
     textData: m.textData ? { ...m.textData } : undefined,
     adjustment: m.adjustment ? { ...m.adjustment } : undefined,
+    smartObject: m.smartObject ? JSON.parse(JSON.stringify(m.smartObject)) : undefined,
     effects: JSON.parse(JSON.stringify(m.effects)),
     thumbnail: m.thumbnail,
   }));

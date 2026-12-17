@@ -1,7 +1,12 @@
-import React, { useState } from 'react';
-import { Circle, Play, Plus, Square, Trash2, X } from 'lucide-react';
-import type { StudioActionMacro, StudioActionStep } from '../types/editor';
+import React, { useEffect, useRef, useState } from 'react';
+import { Circle, Download, Play, Plus, Square, Trash2, X } from 'lucide-react';
+import type { PatternPresetId, StudioActionMacro, StudioActionStep } from '../types/editor';
 import type { GuideLayoutSpec } from '../engine/documentTabs';
+import {
+  PATTERN_PRESET_OPTIONS,
+  renderPatternFill,
+  type WatermarkOptions,
+} from '../engine/studioSuite20';
 
 /* ─────────────────────────── 1. New Guide Layout Modal ─────────────────────────── */
 interface NewGuideLayoutModalProps {
@@ -475,3 +480,313 @@ export const ActionsManagerModal: React.FC<ActionsManagerModalProps> = ({
     </div>
   );
 };
+
+/* ─────────────────────────── 5. Procedural Pattern Fill Modal ─────────────────────────── */
+interface PatternFillModalProps {
+  defaultFgColor: string;
+  defaultBgColor: string;
+  onApply: (opts: {
+    preset: PatternPresetId;
+    scale: number;
+    angle: number;
+    fgColor: string;
+    bgColor: string;
+    createNewLayer: boolean;
+  }) => void;
+  onClose: () => void;
+}
+
+export const PatternFillModal: React.FC<PatternFillModalProps> = ({
+  defaultFgColor,
+  defaultBgColor,
+  onApply,
+  onClose,
+}) => {
+  const [preset, setPreset] = useState<PatternPresetId>('checker');
+  const [scale, setScale] = useState(28);
+  const [angle, setAngle] = useState(0);
+  const [fgColor, setFgColor] = useState(defaultFgColor);
+  const [bgColor, setBgColor] = useState(defaultBgColor);
+  const [createNewLayer, setCreateNewLayer] = useState(true);
+  const previewRef = useRef<HTMLCanvasElement>(null);
+
+  useEffect(() => {
+    const c = previewRef.current;
+    if (!c) return;
+    const ctx = c.getContext('2d');
+    if (!ctx) return;
+    const pixels = renderPatternFill(c.width, c.height, preset, fgColor, bgColor, scale, angle);
+    ctx.putImageData(new ImageData(new Uint8ClampedArray(pixels), c.width, c.height), 0, 0);
+  }, [preset, fgColor, bgColor, scale, angle]);
+
+  return (
+    <div role="dialog" aria-modal="true" aria-label="Procedural Pattern Fill" className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+      <div className="w-full max-w-md bg-[var(--ps-bg-panel)] border border-[var(--ps-border-subtle)] rounded-md shadow-2xl overflow-hidden text-xs">
+        <div className="px-4 py-2.5 bg-[var(--ps-bg-panel-header)] border-b border-[var(--ps-border)] flex items-center justify-between">
+          <h2 className="font-semibold text-[var(--ps-text)]">Procedural Pattern Fill</h2>
+          <button type="button" onClick={onClose} aria-label="Close" className="text-[var(--ps-text-muted)] hover:text-white cursor-pointer">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="p-4 space-y-3">
+          <canvas
+            ref={previewRef}
+            width={360}
+            height={110}
+            className="w-full h-[110px] rounded border border-[var(--ps-border-subtle)] ps-checkerboard"
+          />
+
+          <div className="grid grid-cols-4 gap-1">
+            {PATTERN_PRESET_OPTIONS.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => setPreset(p.id)}
+                className={`px-1.5 py-1.5 rounded text-[10.5px] font-medium border cursor-pointer truncate ${
+                  preset === p.id
+                    ? 'bg-[var(--ps-accent)] text-white border-[var(--ps-accent-bright)]'
+                    : 'bg-[var(--ps-bg-control)] text-[var(--ps-text-muted)] border-[var(--ps-border-subtle)]'
+                }`}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <label className="space-y-1">
+              <div className="flex justify-between text-[11px]">
+                <span className="text-[var(--ps-text-muted)]">Tile Scale</span>
+                <span className="font-mono-num">{scale}px</span>
+              </div>
+              <input type="range" min={8} max={120} value={scale} onChange={(e) => setScale(Number(e.target.value))} className="w-full ps-slider" />
+            </label>
+            <label className="space-y-1">
+              <div className="flex justify-between text-[11px]">
+                <span className="text-[var(--ps-text-muted)]">Rotation</span>
+                <span className="font-mono-num">{angle}°</span>
+              </div>
+              <input type="range" min={0} max={180} value={angle} onChange={(e) => setAngle(Number(e.target.value))} className="w-full ps-slider" />
+            </label>
+          </div>
+
+          <div className="flex items-center justify-between gap-3">
+            <label className="flex items-center gap-2 cursor-pointer">
+              <span className="text-[var(--ps-text-muted)]">Foreground</span>
+              <input type="color" value={fgColor} onChange={(e) => setFgColor(e.target.value)} className="w-6 h-6 rounded bg-transparent cursor-pointer" />
+            </label>
+            <label className="flex items-center gap-2 cursor-pointer">
+              <span className="text-[var(--ps-text-muted)]">Background</span>
+              <input type="color" value={bgColor} onChange={(e) => setBgColor(e.target.value)} className="w-6 h-6 rounded bg-transparent cursor-pointer" />
+            </label>
+            <label className="flex items-center gap-1.5 cursor-pointer">
+              <input type="checkbox" checked={createNewLayer} onChange={(e) => setCreateNewLayer(e.target.checked)} />
+              <span>New Fill Layer</span>
+            </label>
+          </div>
+        </div>
+
+        <div className="px-4 py-2.5 bg-[var(--ps-bg-panel-header)] border-t border-[var(--ps-border)] flex justify-end gap-2">
+          <button type="button" onClick={onClose} className="px-3 py-1.5 rounded bg-[var(--ps-bg-control)] hover:bg-[var(--ps-bg-control-hover)] cursor-pointer">
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={() => onApply({ preset, scale, angle, fgColor, bgColor, createNewLayer })}
+            className="px-4 py-1.5 rounded bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-white font-semibold cursor-pointer"
+          >
+            Apply Pattern
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* ─────────────────────────── 6. Studio Watermark Stamp Modal ─────────────────────────── */
+interface WatermarkModalProps {
+  onApply: (opts: WatermarkOptions) => void;
+  onClose: () => void;
+}
+
+export const WatermarkModal: React.FC<WatermarkModalProps> = ({ onApply, onClose }) => {
+  const [text, setText] = useState('© STUDIO PROOF');
+  const [color, setColor] = useState('#ffffff');
+  const [opacity, setOpacity] = useState(28);
+  const [fontSize, setFontSize] = useState(42);
+  const [angle, setAngle] = useState(-30);
+  const [layout, setLayout] = useState<WatermarkOptions['layout']>('tiled');
+
+  return (
+    <div role="dialog" aria-modal="true" aria-label="Watermark Stamp Studio" className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+      <div className="w-full max-w-md bg-[var(--ps-bg-panel)] border border-[var(--ps-border-subtle)] rounded-md shadow-2xl overflow-hidden text-xs">
+        <div className="px-4 py-2.5 bg-[var(--ps-bg-panel-header)] border-b border-[var(--ps-border)] flex items-center justify-between">
+          <h2 className="font-semibold text-[var(--ps-text)]">Watermark Stamp Studio</h2>
+          <button type="button" onClick={onClose} aria-label="Close" className="text-[var(--ps-text-muted)] hover:text-white cursor-pointer">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="p-4 space-y-3">
+          <label className="block space-y-1">
+            <span className="text-[11px] text-[var(--ps-text-muted)]">Watermark Text</span>
+            <input
+              type="text"
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              placeholder="© Your Name"
+              className="w-full px-2.5 py-1.5 rounded bg-[var(--ps-bg-control)] border border-[var(--ps-border-subtle)] text-[var(--ps-text)]"
+            />
+          </label>
+
+          <div className="grid grid-cols-3 gap-1.5">
+            {(
+              [
+                ['tiled', 'Tiled Grid'],
+                ['center', 'Center Stamp'],
+                ['bottom-right', 'Bottom-Right'],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setLayout(id)}
+                className={`py-1.5 rounded font-medium border cursor-pointer ${
+                  layout === id
+                    ? 'bg-[var(--ps-accent)] text-white border-[var(--ps-accent-bright)]'
+                    : 'bg-[var(--ps-bg-control)] text-[var(--ps-text-muted)] border-[var(--ps-border-subtle)]'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <label className="space-y-1">
+              <div className="flex justify-between text-[11px]">
+                <span className="text-[var(--ps-text-muted)]">Opacity</span>
+                <span className="font-mono-num">{opacity}%</span>
+              </div>
+              <input type="range" min={5} max={100} value={opacity} onChange={(e) => setOpacity(Number(e.target.value))} className="w-full ps-slider" />
+            </label>
+            <label className="space-y-1">
+              <div className="flex justify-between text-[11px]">
+                <span className="text-[var(--ps-text-muted)]">Font Size</span>
+                <span className="font-mono-num">{fontSize}px</span>
+              </div>
+              <input type="range" min={14} max={140} value={fontSize} onChange={(e) => setFontSize(Number(e.target.value))} className="w-full ps-slider" />
+            </label>
+          </div>
+
+          <div className="flex items-center justify-between gap-3">
+            <label className="flex-1 space-y-1">
+              <div className="flex justify-between text-[11px]">
+                <span className="text-[var(--ps-text-muted)]">Angle</span>
+                <span className="font-mono-num">{angle}°</span>
+              </div>
+              <input type="range" min={-60} max={60} value={angle} onChange={(e) => setAngle(Number(e.target.value))} className="w-full ps-slider" />
+            </label>
+            <label className="flex items-center gap-2 cursor-pointer pt-3">
+              <span className="text-[var(--ps-text-muted)]">Color</span>
+              <input type="color" value={color} onChange={(e) => setColor(e.target.value)} className="w-6 h-6 rounded bg-transparent cursor-pointer" />
+            </label>
+          </div>
+        </div>
+
+        <div className="px-4 py-2.5 bg-[var(--ps-bg-panel-header)] border-t border-[var(--ps-border)] flex justify-end gap-2">
+          <button type="button" onClick={onClose} className="px-3 py-1.5 rounded bg-[var(--ps-bg-control)] hover:bg-[var(--ps-bg-control-hover)] cursor-pointer">
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={() => onApply({ text, color, opacity, fontSize, angleDeg: angle, layout })}
+            className="px-4 py-1.5 rounded bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-white font-semibold cursor-pointer"
+          >
+            Stamp as New Layer
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* ─────────────────────────── 7. Automate: Contact Sheet Modal ─────────────────────────── */
+interface ContactSheetModalProps {
+  openTabNames: string[];
+  onGenerate: (opts: { columns: number; cellSize: number; bgColor: string; action: 'tab' | 'download' }) => void;
+  onClose: () => void;
+}
+
+export const ContactSheetModal: React.FC<ContactSheetModalProps> = ({ openTabNames, onGenerate, onClose }) => {
+  const [columns, setColumns] = useState(Math.min(4, Math.max(2, openTabNames.length)));
+  const [cellSize, setCellSize] = useState(320);
+  const [bgColor, setBgColor] = useState('#18181b');
+
+  return (
+    <div role="dialog" aria-modal="true" aria-label="Contact Sheet Generator" className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+      <div className="w-full max-w-md bg-[var(--ps-bg-panel)] border border-[var(--ps-border-subtle)] rounded-md shadow-2xl overflow-hidden text-xs">
+        <div className="px-4 py-2.5 bg-[var(--ps-bg-panel-header)] border-b border-[var(--ps-border)] flex items-center justify-between">
+          <h2 className="font-semibold text-[var(--ps-text)]">Automate: Contact Sheet ({openTabNames.length} Tabs)</h2>
+          <button type="button" onClick={onClose} aria-label="Close" className="text-[var(--ps-text-muted)] hover:text-white cursor-pointer">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="p-4 space-y-3">
+          <div className="p-2 rounded bg-[var(--ps-bg-app)] border border-[var(--ps-border)] max-h-24 overflow-y-auto space-y-0.5 text-[10.5px] text-[var(--ps-text-muted)]">
+            {openTabNames.map((name, i) => (
+              <div key={`${name}-${i}`} className="truncate">
+                {i + 1}. {name}
+              </div>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <label className="space-y-1">
+              <div className="flex justify-between text-[11px]">
+                <span className="text-[var(--ps-text-muted)]">Columns</span>
+                <span className="font-mono-num">{columns}</span>
+              </div>
+              <input type="range" min={1} max={6} value={columns} onChange={(e) => setColumns(Number(e.target.value))} className="w-full ps-slider" />
+            </label>
+            <label className="space-y-1">
+              <div className="flex justify-between text-[11px]">
+                <span className="text-[var(--ps-text-muted)]">Cell Size</span>
+                <span className="font-mono-num">{cellSize}px</span>
+              </div>
+              <input type="range" min={160} max={640} step={40} value={cellSize} onChange={(e) => setCellSize(Number(e.target.value))} className="w-full ps-slider" />
+            </label>
+          </div>
+
+          <label className="flex items-center justify-between cursor-pointer">
+            <span className="text-[var(--ps-text-muted)]">Sheet Background</span>
+            <input type="color" value={bgColor} onChange={(e) => setBgColor(e.target.value)} className="w-7 h-6 rounded bg-transparent cursor-pointer" />
+          </label>
+        </div>
+
+        <div className="px-4 py-2.5 bg-[var(--ps-bg-panel-header)] border-t border-[var(--ps-border)] flex justify-end gap-2">
+          <button type="button" onClick={onClose} className="px-3 py-1.5 rounded bg-[var(--ps-bg-control)] hover:bg-[var(--ps-bg-control-hover)] cursor-pointer">
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={() => onGenerate({ columns, cellSize, bgColor, action: 'download' })}
+            className="flex items-center gap-1 px-3 py-1.5 rounded bg-[var(--ps-bg-control)] hover:bg-[var(--ps-bg-control-hover)] font-medium cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" /> Save PNG
+          </button>
+          <button
+            type="button"
+            onClick={() => onGenerate({ columns, cellSize, bgColor, action: 'tab' })}
+            className="px-4 py-1.5 rounded bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-white font-semibold cursor-pointer"
+          >
+            Open in New Tab
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+

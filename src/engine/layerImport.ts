@@ -140,6 +140,40 @@ export function resolveDroppedFileAction(
   return defaultBehavior;
 }
 
+export interface DropZoneGeometryInput {
+  clientX: number;
+  clientY: number;
+  artboardRect: { left: number; top: number; right: number; bottom: number; width: number; height: number } | null;
+  hasActiveDocument: boolean;
+  onTabStrip?: boolean;
+  altKey?: boolean;
+}
+
+/**
+ * Determines whether a dragged file should open in a new tabbed document ('open-document')
+ * or be placed into the active document ('place-layer') based on exact workspace geometry:
+ * - Dropping on empty workspace space outside the document artboard -> 'open-document'
+ * - Dropping on the document tab strip or when no document is open -> 'open-document'
+ * - Dropping directly inside the active document artboard bounds -> 'place-layer'
+ */
+export function resolveDropZoneFromGeometry(
+  input: DropZoneGeometryInput,
+): 'place-layer' | 'open-document' {
+  if (!input.hasActiveDocument || input.onTabStrip || input.altKey) {
+    return 'open-document';
+  }
+  const rect = input.artboardRect;
+  if (!rect || rect.width <= 0 || rect.height <= 0) {
+    return 'open-document';
+  }
+  const insideArtboard =
+    input.clientX >= rect.left &&
+    input.clientX <= rect.right &&
+    input.clientY >= rect.top &&
+    input.clientY <= rect.bottom;
+  return insideArtboard ? 'place-layer' : 'open-document';
+}
+
 export type CanvasAlignEdge = 'left' | 'center-h' | 'right' | 'top' | 'center-v' | 'bottom';
 
 /**

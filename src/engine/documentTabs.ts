@@ -1,4 +1,4 @@
-import type { HistorySnapshot, Layer, SelectionRegion } from '../types/editor';
+import type { CanvasPaperSettings, HistorySnapshot, Layer, LayerComp, SelectionRegion } from '../types/editor';
 import type { HistoryMemoryEntry } from './memoryEngine';
 
 export type DocumentWindowState = 'docked' | 'floating' | 'minimized';
@@ -37,6 +37,8 @@ export interface StudioDocumentTab {
   windowState: DocumentWindowState;
   floatRect: FloatWindowRect;
   previewDataUrl?: string;
+  paper?: CanvasPaperSettings;
+  layerComps?: LayerComp[];
 }
 
 export function createDefaultFloatRect(index: number, viewportW = 1100, viewportH = 720): FloatWindowRect {

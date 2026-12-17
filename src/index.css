@@ -1,140 +1,162 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* 1. Shoal Midnight (Default Pro Dark) */
+/* 1. Shoal Midnight (Default Flagship Pro Dark) */
 :root,
 .theme-dark {
-  --ps-bg-canvas: #22252b;
-  --ps-bg-app: #191b20;
-  --ps-bg-panel: #252830;
-  --ps-bg-panel-header: #2c303a;
-  --ps-bg-control: #353a46;
-  --ps-bg-control-hover: #424857;
-  --ps-bg-active: #16181d;
-  --ps-border: #121418;
-  --ps-border-subtle: #383e4a;
-  --ps-text: #eef1f6;
-  --ps-text-muted: #9da6b5;
-  --ps-text-dim: #6f7887;
+  --ps-bg-canvas: #1c1f26;
+  --ps-bg-app: #14171d;
+  --ps-bg-panel: #1f232c;
+  --ps-bg-panel-header: #262b36;
+  --ps-bg-control: #2e3442;
+  --ps-bg-control-hover: #3a4152;
+  --ps-bg-active: #12151b;
+  --ps-border: #0e1015;
+  --ps-border-subtle: #343b49;
+  --ps-text: #f1f5f9;
+  --ps-text-muted: #9aa5b6;
+  --ps-text-dim: #6b7688;
   --ps-accent: #0ea5e9;
   --ps-accent-bright: #38bdf8;
   --ps-accent-hover: #25b5f7;
-  --ps-accent-soft: rgba(14, 165, 233, 0.22);
-  --ps-ruler-bg: #20232a;
-  --ps-ruler-tick: #788292;
+  --ps-accent-soft: rgba(14, 165, 233, 0.2);
+  --ps-ruler-bg: #1a1d24;
+  --ps-ruler-tick: #748094;
 }
 
 /* 2. Abyssal OLED (Ultra-Deep Pitch Black + Seafoam Teal) */
 .theme-darkest {
-  --ps-bg-canvas: #121417;
-  --ps-bg-app: #0a0c0e;
-  --ps-bg-panel: #14171b;
-  --ps-bg-panel-header: #1a1e24;
-  --ps-bg-control: #22272f;
-  --ps-bg-control-hover: #2e3440;
-  --ps-bg-active: #07080a;
-  --ps-border: #050607;
-  --ps-border-subtle: #282e38;
-  --ps-text: #f0f4f8;
-  --ps-text-muted: #94a0ad;
-  --ps-text-dim: #626d7a;
+  --ps-bg-canvas: #0e1013;
+  --ps-bg-app: #07090b;
+  --ps-bg-panel: #111418;
+  --ps-bg-panel-header: #171b21;
+  --ps-bg-control: #1f242d;
+  --ps-bg-control-hover: #2b313e;
+  --ps-bg-active: #050608;
+  --ps-border: #040507;
+  --ps-border-subtle: #252b36;
+  --ps-text: #f1f5f9;
+  --ps-text-muted: #94a1b2;
+  --ps-text-dim: #616d7e;
   --ps-accent: #0d9488;
   --ps-accent-bright: #2dd4bf;
   --ps-accent-hover: #14b8a6;
   --ps-accent-soft: rgba(20, 184, 166, 0.22);
-  --ps-ruler-bg: #101316;
+  --ps-ruler-bg: #0c0e11;
   --ps-ruler-tick: #64707d;
 }
 
 /* 3. Deep Reef (Signature Shoal Ocean Navy + Luminous Turquoise) */
 .theme-tidal {
-  --ps-bg-canvas: #101c2b;
-  --ps-bg-app: #0a1320;
-  --ps-bg-panel: #122133;
-  --ps-bg-panel-header: #172a40;
-  --ps-bg-control: #1e344e;
-  --ps-bg-control-hover: #284363;
-  --ps-bg-active: #08101a;
-  --ps-border: #060c14;
-  --ps-border-subtle: #26405e;
-  --ps-text: #e6f3fa;
-  --ps-text-muted: #8eb0cc;
+  --ps-bg-canvas: #0e1a29;
+  --ps-bg-app: #08111d;
+  --ps-bg-panel: #112033;
+  --ps-bg-panel-header: #162940;
+  --ps-bg-control: #1d344f;
+  --ps-bg-control-hover: #274466;
+  --ps-bg-active: #060e18;
+  --ps-border: #050a12;
+  --ps-border-subtle: #253f5e;
+  --ps-text: #e8f4fb;
+  --ps-text-muted: #8fb2cf;
   --ps-text-dim: #5d7e9c;
   --ps-accent: #0891b2;
   --ps-accent-bright: #22d3ee;
   --ps-accent-hover: #06b6d4;
   --ps-accent-soft: rgba(34, 211, 238, 0.2);
-  --ps-ruler-bg: #0e1a29;
+  --ps-ruler-bg: #0c1725;
   --ps-ruler-tick: #6a8dad;
 }
 
 /* 4. Nordic Frost (Cool Arctic Slate + Glacier Periwinkle) */
 .theme-nordic {
-  --ps-bg-canvas: #2b313e;
-  --ps-bg-app: #222732;
-  --ps-bg-panel: #2e3442;
-  --ps-bg-panel-header: #363d4d;
-  --ps-bg-control: #40485b;
-  --ps-bg-control-hover: #4d566c;
-  --ps-bg-active: #1d212b;
-  --ps-border: #191d26;
-  --ps-border-subtle: #485166;
-  --ps-text: #eceff4;
+  --ps-bg-canvas: #282e3b;
+  --ps-bg-app: #1f242f;
+  --ps-bg-panel: #2b313f;
+  --ps-bg-panel-header: #343b4c;
+  --ps-bg-control: #3e4659;
+  --ps-bg-control-hover: #4b546b;
+  --ps-bg-active: #1a1f29;
+  --ps-border: #161a23;
+  --ps-border-subtle: #465066;
+  --ps-text: #eef1f7;
   --ps-text-muted: #b0bacb;
   --ps-text-dim: #7f8b9f;
   --ps-accent: #4f7df3;
   --ps-accent-bright: #7aa2ff;
   --ps-accent-hover: #6490fa;
   --ps-accent-soft: rgba(94, 140, 255, 0.24);
-  --ps-ruler-bg: #272d39;
+  --ps-ruler-bg: #242a36;
   --ps-ruler-tick: #8c98ad;
 }
 
 /* 5. Darkroom Amber (Analog Safelight Espresso + Warm Gold) */
 .theme-ember {
-  --ps-bg-canvas: #231d19;
-  --ps-bg-app: #191411;
-  --ps-bg-panel: #261f1b;
-  --ps-bg-panel-header: #302722;
-  --ps-bg-control: #3d312a;
-  --ps-bg-control-hover: #4d3e35;
-  --ps-bg-active: #14100d;
-  --ps-border: #110d0a;
+  --ps-bg-canvas: #211b17;
+  --ps-bg-app: #17120f;
+  --ps-bg-panel: #241e1a;
+  --ps-bg-panel-header: #2e2520;
+  --ps-bg-control: #3b2f28;
+  --ps-bg-control-hover: #4b3c33;
+  --ps-bg-active: #120e0b;
+  --ps-border: #0e0a08;
   --ps-border-subtle: #463830;
-  --ps-text: #f5ece4;
-  --ps-text-muted: #bba99a;
+  --ps-text: #f6ede5;
+  --ps-text-muted: #bdaaa0;
   --ps-text-dim: #8a7869;
   --ps-accent: #d97706;
   --ps-accent-bright: #fbbf24;
   --ps-accent-hover: #f59e0b;
   --ps-accent-soft: rgba(245, 158, 11, 0.22);
-  --ps-ruler-bg: #201a16;
+  --ps-ruler-bg: #1e1814;
   --ps-ruler-tick: #9c8978;
 }
 
 /* 6. Evergreen Studio (Deep Botanical Pine + Sage Emerald) */
 .theme-forest {
-  --ps-bg-canvas: #16211d;
-  --ps-bg-app: #0f1714;
-  --ps-bg-panel: #192621;
-  --ps-bg-panel-header: #20302a;
-  --ps-bg-control: #293d35;
-  --ps-bg-control-hover: #344d43;
-  --ps-bg-active: #0c1210;
-  --ps-border: #0a100d;
-  --ps-border-subtle: #2f463d;
-  --ps-text: #eaf4ef;
+  --ps-bg-canvas: #141f1b;
+  --ps-bg-app: #0d1512;
+  --ps-bg-panel: #17241f;
+  --ps-bg-panel-header: #1e2e28;
+  --ps-bg-control: #273b33;
+  --ps-bg-control-hover: #324c42;
+  --ps-bg-active: #0a100e;
+  --ps-border: #080d0b;
+  --ps-border-subtle: #2d453c;
+  --ps-text: #ebf5f0;
   --ps-text-muted: #98b5a7;
   --ps-text-dim: #688577;
   --ps-accent: #059669;
   --ps-accent-bright: #34d399;
   --ps-accent-hover: #10b981;
   --ps-accent-soft: rgba(52, 211, 153, 0.2);
-  --ps-ruler-bg: #131d19;
+  --ps-ruler-bg: #111b17;
   --ps-ruler-tick: #739182;
 }
 
-/* 7. Neutral Mid-Gray (Reference Colorist Neutral) */
+/* 7. Obsidian Rose (Editorial Graphite + Warm Rose Copper) */
+.theme-obsidian-rose {
+  --ps-bg-canvas: #1a171c;
+  --ps-bg-app: #121014;
+  --ps-bg-panel: #1e1a21;
+  --ps-bg-panel-header: #26212a;
+  --ps-bg-control: #312a36;
+  --ps-bg-control-hover: #3f3646;
+  --ps-bg-active: #0f0d11;
+  --ps-border: #0b090d;
+  --ps-border-subtle: #3d3444;
+  --ps-text: #f5f0f4;
+  --ps-text-muted: #b3a4b8;
+  --ps-text-dim: #7f7085;
+  --ps-accent: #e11d48;
+  --ps-accent-bright: #fb7185;
+  --ps-accent-hover: #f43f5e;
+  --ps-accent-soft: rgba(244, 63, 94, 0.22);
+  --ps-ruler-bg: #171419;
+  --ps-ruler-tick: #8c7b94;
+}
+
+/* 8. Neutral Mid-Gray (Reference Colorist Neutral) */
 .theme-medium {
   --ps-bg-canvas: #454649;
   --ps-bg-app: #505155;
@@ -156,7 +178,29 @@
   --ps-ruler-tick: #d0d1d5;
 }
 
-/* 8. Daylight Alabaster (Crisp Gallery Light Mode) */
+/* 9. Studio Porcelain (Warm Museum Drafting Table Light) */
+.theme-porcelain {
+  --ps-bg-canvas: #ddd8cf;
+  --ps-bg-app: #ece8e1;
+  --ps-bg-panel: #f7f4ee;
+  --ps-bg-panel-header: #eae4da;
+  --ps-bg-control: #ffffff;
+  --ps-bg-control-hover: #e2dcd1;
+  --ps-bg-active: #d7cfc2;
+  --ps-border: #c9c1b4;
+  --ps-border-subtle: #d8d1c5;
+  --ps-text: #1c1917;
+  --ps-text-muted: #57534e;
+  --ps-text-dim: #78716c;
+  --ps-accent: #2563eb;
+  --ps-accent-bright: #1d4ed8;
+  --ps-accent-hover: #3b82f6;
+  --ps-accent-soft: rgba(37, 99, 235, 0.14);
+  --ps-ruler-bg: #e7e2d8;
+  --ps-ruler-tick: #6b645c;
+}
+
+/* 10. Daylight Alabaster (Crisp Gallery Light Mode) */
 .theme-light {
   --ps-bg-canvas: #d8dce2;
   --ps-bg-app: #ebeef2;
@@ -183,9 +227,33 @@ html, body, #root {
   width: 100%;
   margin: 0;
   padding: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
   font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
   background-color: var(--ps-bg-app);
   color: var(--ps-text);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button,
+[role="tab"],
+[role="button"] {
+  touch-action: manipulation;
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.studio-scroll-stable {
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
 }
 
 .font-mono-num {
@@ -207,52 +275,94 @@ html, body, #root {
 
 /* Studio thin scrollbars */
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
 }
 ::-webkit-scrollbar-track {
-  background: var(--ps-bg-app);
+  background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: var(--ps-bg-control-hover);
-  border-radius: 4px;
-  border: 2px solid var(--ps-bg-app);
+  background: color-mix(in srgb, var(--ps-border-subtle) 85%, transparent);
+  border-radius: 999px;
+  border: 1.5px solid transparent;
+  background-clip: content-box;
 }
 ::-webkit-scrollbar-thumb:hover {
   background: var(--ps-text-dim);
+  border: 1.5px solid transparent;
+  background-clip: content-box;
 }
 
-/* Crisp custom range sliders */
+/* Tactile precision range sliders */
 input[type="range"].ps-slider {
   -webkit-appearance: none;
   appearance: none;
-  background: var(--ps-bg-control);
-  height: 3px;
-  border-radius: 2px;
+  background: color-mix(in srgb, var(--ps-bg-control) 85%, var(--ps-border-subtle));
+  height: 4px;
+  border-radius: 999px;
   outline: none;
+  transition: background-color 140ms ease;
+}
+input[type="range"].ps-slider:hover {
+  background: var(--ps-bg-control-hover);
 }
 input[type="range"].ps-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 12px;
-  height: 12px;
+  width: 13px;
+  height: 13px;
   border-radius: 50%;
   background: var(--ps-accent-bright);
-  border: 1.5px solid var(--ps-bg-app);
+  border: 2px solid var(--ps-bg-app);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
   cursor: pointer;
+  transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 140ms ease;
+}
+input[type="range"].ps-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.14);
+  box-shadow: 0 0 0 3px var(--ps-accent-soft), 0 2px 6px rgba(0, 0, 0, 0.5);
 }
 input[type="range"].ps-slider:focus-visible {
   outline: 2px solid var(--ps-accent);
   outline-offset: 2px;
 }
 
-/* Cutting-edge translucent frosted glass for Floating Taskbar & Command Palette */
+/* Refined translucent frosted glass for Floating Taskbar, Popovers & Command Palette */
 .shoal-glass {
-  background: color-mix(in srgb, var(--ps-bg-panel) 84%, transparent);
-  backdrop-filter: blur(18px) saturate(140%);
-  -webkit-backdrop-filter: blur(18px) saturate(140%);
-  border: 1px solid color-mix(in srgb, var(--ps-border-subtle) 80%, transparent);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  background: color-mix(in srgb, var(--ps-bg-panel) 88%, transparent);
+  backdrop-filter: blur(20px) saturate(145%);
+  -webkit-backdrop-filter: blur(20px) saturate(145%);
+  border: 1px solid color-mix(in srgb, var(--ps-border-subtle) 85%, transparent);
+  box-shadow:
+    0 14px 36px rgba(0, 0, 0, 0.42),
+    0 2px 8px rgba(0, 0, 0, 0.24),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+/* Flagship elevated studio modal container */
+.shoal-modal {
+  background: color-mix(in srgb, var(--ps-bg-panel) 96%, transparent);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid color-mix(in srgb, var(--ps-border-subtle) 90%, transparent);
+  box-shadow:
+    0 24px 60px rgba(0, 0, 0, 0.52),
+    0 4px 14px rgba(0, 0, 0, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+
+/* Crisp studio select & input polish */
+select,
+input[type="number"],
+input[type="text"] {
+  transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+}
+select:focus-visible,
+input[type="number"]:focus-visible,
+input[type="text"]:focus-visible,
+button:focus-visible {
+  outline: 1.5px solid var(--ps-accent-bright);
+  outline-offset: 1px;
 }
 
 .shoal-dock-card {
@@ -270,4 +380,3 @@ input[type="range"].ps-slider:focus-visible {
     transition-duration: 0.01ms !important;
   }
 }
-

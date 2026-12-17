@@ -54,11 +54,15 @@ function makeSplitStepRgba(w: number, h: number): Uint8ClampedArray {
 }
 
 describe('Dynamic Brush-Shape Cursor & Drawing Tablet Tilt Engine', () => {
-  it('provides 5 distinct crosshair/cursor style options', () => {
-    assert.equal(CURSOR_STYLE_OPTIONS.length, 5);
+  it('provides 9 distinct crosshair/cursor style options including exact WYSIWYG brush imprint', () => {
+    assert.equal(CURSOR_STYLE_OPTIONS.length, 9);
     const ids = new Set(CURSOR_STYLE_OPTIONS.map((o) => o.id));
-    assert.equal(ids.size, 5);
+    assert.equal(ids.size, 9);
+    assert.ok(ids.has('brush-tip-preview'));
     assert.ok(ids.has('brush-outline'));
+    assert.ok(ids.has('brush-full-crosshair'));
+    assert.ok(ids.has('triangle-nib'));
+    assert.ok(ids.has('diamond-reticle'));
     assert.ok(ids.has('precise-crosshair'));
   });
 

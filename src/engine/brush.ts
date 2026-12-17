@@ -1,4 +1,10 @@
 import type { BrushSettings, BrushTextureId, BrushTipShape } from '../types/editor';
+import {
+  brushTextureToPaperPreset,
+  generatePaperHeightmap,
+  getActiveDocumentPaper,
+  samplePaperHeightAt,
+} from './paperTextures';
 import { clampByte, hexToRgb, hslToRgb, rgbToHex, rgbToHsl } from './color';
 import {
   computeGranulationFactor,
@@ -17,7 +23,19 @@ import {
 } from './brushPhysics';
 import type { AdaptivePerformanceBudget } from './gpuEngine';
 
-export type BrushCategory = 'Inking' | 'Sketch' | 'Oil & Wet' | 'Watercolor' | 'FX & Texture' | 'Custom';
+export type BrushCategory =
+  | 'Sketch'
+  | 'Inking'
+  | 'Calligraphy'
+  | 'Oil & Wet'
+  | 'Artistic'
+  | 'Airbrushing'
+  | 'Watercolor'
+  | 'Charcoal'
+  | 'Luminance'
+  | 'Organic'
+  | 'FX & Texture'
+  | 'Custom';
 
 export interface BrushPreset {
   id: string;
@@ -55,7 +73,7 @@ export function captureStrokeSampleBuffer(
   const activeW = activeCanvas.width;
   const activeH = activeCanvas.height;
   try {
-    const aCtx = activeCanvas.getContext('2d');
+    const aCtx = activeCanvas.getContext('2d', { willReadFrequently: true });
     if (aCtx && activeW > 0 && activeH > 0) {
       activeData = aCtx.getImageData(0, 0, activeW, activeH).data;
     }
@@ -69,7 +87,7 @@ export function captureStrokeSampleBuffer(
     sampleW = sampleCanvas.width;
     sampleH = sampleCanvas.height;
     try {
-      const sCtx = sampleCanvas.getContext('2d');
+      const sCtx = sampleCanvas.getContext('2d', { willReadFrequently: true });
       if (sCtx) {
         sampleData = sCtx.getImageData(0, 0, sampleW, sampleH).data;
       }
@@ -122,10 +140,17 @@ export function createWetMixReservoir(
 
 export const BRUSH_TEXTURE_LABELS: Record<BrushTextureId, string> = {
   none: 'None (Smooth)',
-  canvas: 'Woven Canvas',
-  'watercolor-paper': 'Cold-Press Paper',
-  'rough-grain': 'Rough Tooth',
+  canvas: 'Primed Oil Canvas',
+  'watercolor-paper': 'Cold-Press Watercolor 300gsm',
+  'rough-watercolor': 'Rough Watercolor 640gsm',
+  fabriano: 'Fabriano Artistico',
+  arches: 'Arches 100% Cotton',
+  'hot-press': 'Hot-Press Satin',
   linen: 'Fine Linen',
+  'belgian-linen': 'Belgian Fine Linen',
+  'laid-pastel': 'Ingres Laid Pastel',
+  washi: 'Japanese Kozo Washi',
+  'rough-grain': 'Rough Tooth',
   halftone: 'Comic Halftone',
   noise: 'Film Grain',
 };
@@ -193,6 +218,8 @@ export function createDefaultBrushSettings(overrides: Partial<BrushSettings> = {
     smudgeStrength: 0,
     velocitySize: 0,
     eraserMode: false,
+    streamline: 0,
+    motionFiltering: 0,
     ...overrides,
   };
 }
@@ -892,6 +919,951 @@ export const BRUSH_PRESETS: BrushPreset[] = [
       wetness: 0,
     },
   },
+  // -------------------------------------------------------------------------
+  // Procreate Signature Brush Collection (16 Authentic Brushes)
+  // -------------------------------------------------------------------------
+  {
+    id: 'procreate-6b-pencil',
+    name: 'Procreate 6B Pencil',
+    category: 'Sketch',
+    description: 'Rich dark graphite pencil with tilt shading and Fabriano paper tooth bite',
+    settings: {
+      presetId: 'procreate-6b-pencil',
+      size: 16,
+      hardness: 72,
+      opacity: 90,
+      flow: 74,
+      spacing: 7,
+      smoothing: 22,
+      pullString: false,
+      tipShape: 'charcoal',
+      roundness: 68,
+      angle: 28,
+      angleFollowsStroke: false,
+      angleJitter: 14,
+      sizeJitter: 8,
+      opacityJitter: 12,
+      textureId: 'fabriano',
+      textureScale: 85,
+      textureDepth: 78,
+      granulation: 42,
+      pressureGamma: 0.9,
+      wetness: 0,
+    },
+  },
+  {
+    id: 'procreate-hb-pencil',
+    name: 'Procreate HB Pencil',
+    category: 'Sketch',
+    description: 'Fine precision architectural & figure sketching graphite on hot-press paper',
+    settings: {
+      presetId: 'procreate-hb-pencil',
+      size: 6,
+      hardness: 84,
+      opacity: 82,
+      flow: 70,
+      spacing: 6,
+      smoothing: 26,
+      pullString: false,
+      tipShape: 'chalk',
+      roundness: 85,
+      angle: 15,
+      sizeJitter: 4,
+      opacityJitter: 10,
+      textureId: 'hot-press',
+      textureScale: 75,
+      textureDepth: 62,
+      pressureGamma: 1.05,
+      wetness: 0,
+    },
+  },
+  {
+    id: 'procreate-peppermint',
+    name: 'Procreate Peppermint',
+    category: 'Sketch',
+    description: 'Beloved airy gesture-sketching pencil with velvety laid-pastel tooth',
+    settings: {
+      presetId: 'procreate-peppermint',
+      size: 20,
+      hardness: 58,
+      opacity: 76,
+      flow: 56,
+      spacing: 9,
+      smoothing: 20,
+      pullString: false,
+      tipShape: 'charcoal',
+      roundness: 62,
+      angle: 35,
+      angleJitter: 18,
+      sizeJitter: 10,
+      opacityJitter: 16,
+      textureId: 'laid-pastel',
+      textureScale: 95,
+      textureDepth: 72,
+      granulation: 35,
+      pressureGamma: 0.88,
+      wetness: 0,
+    },
+  },
+  {
+    id: 'procreate-studio-pen',
+    name: 'Procreate Studio Pen',
+    category: 'Inking',
+    description: 'Ultra-smooth StreamLine inker with crisp pressure taper and effortless curves',
+    settings: {
+      presetId: 'procreate-studio-pen',
+      size: 14,
+      hardness: 99,
+      opacity: 100,
+      flow: 100,
+      spacing: 4,
+      smoothing: 62,
+      pullString: true,
+      tipShape: 'round',
+      roundness: 100,
+      angle: 0,
+      taperStart: 38,
+      taperEnd: 46,
+      pressureGamma: 0.92,
+      textureId: 'none',
+      wetness: 0,
+    },
+  },
+  {
+    id: 'procreate-monoline',
+    name: 'Procreate Monoline',
+    category: 'Inking',
+    description: 'Consistent uniform-width calligraphy & hand-lettering pen with StreamLine',
+    settings: {
+      presetId: 'procreate-monoline',
+      size: 12,
+      hardness: 100,
+      opacity: 100,
+      flow: 100,
+      spacing: 4,
+      smoothing: 72,
+      pullString: true,
+      tipShape: 'round',
+      roundness: 100,
+      angle: 0,
+      taperStart: 0,
+      taperEnd: 0,
+      pressureGamma: 0.45,
+      textureId: 'none',
+      wetness: 0,
+    },
+  },
+  {
+    id: 'procreate-technical-pen',
+    name: 'Procreate Technical Pen',
+    category: 'Inking',
+    description: 'Crisp drafting micron nib for clean comics, architectural linework, and crosshatching',
+    settings: {
+      presetId: 'procreate-technical-pen',
+      size: 7,
+      hardness: 100,
+      opacity: 100,
+      flow: 100,
+      spacing: 5,
+      smoothing: 44,
+      pullString: false,
+      tipShape: 'round',
+      roundness: 96,
+      angle: 0,
+      taperStart: 16,
+      taperEnd: 24,
+      pressureGamma: 1.15,
+      textureId: 'none',
+      wetness: 0,
+    },
+  },
+  {
+    id: 'procreate-syrup',
+    name: 'Procreate Syrup',
+    category: 'Inking',
+    description: 'Glossy liquid-ink cartoon brush with fluid StreamLine and snappy thick-to-thin whip',
+    settings: {
+      presetId: 'procreate-syrup',
+      size: 22,
+      hardness: 97,
+      opacity: 100,
+      flow: 100,
+      spacing: 4,
+      smoothing: 68,
+      pullString: true,
+      tipShape: 'round',
+      roundness: 94,
+      angle: 0,
+      taperStart: 48,
+      taperEnd: 54,
+      velocitySize: -35,
+      pressureGamma: 0.85,
+      textureId: 'none',
+      wetness: 0,
+    },
+  },
+  {
+    id: 'procreate-dry-ink',
+    name: 'Procreate Dry Ink',
+    category: 'Inking',
+    description: 'Expressive textured sumi & dry-nib editorial inker that breaks over paper tooth',
+    settings: {
+      presetId: 'procreate-dry-ink',
+      size: 18,
+      hardness: 92,
+      opacity: 96,
+      flow: 90,
+      spacing: 7,
+      smoothing: 34,
+      pullString: false,
+      tipShape: 'charcoal',
+      roundness: 76,
+      angle: 18,
+      angleFollowsStroke: true,
+      taperStart: 22,
+      taperEnd: 40,
+      textureId: 'washi',
+      textureScale: 105,
+      textureDepth: 68,
+      granulation: 48,
+      wetness: 0,
+    },
+  },
+  {
+    id: 'procreate-round-brush',
+    name: 'Procreate Round Brush',
+    category: 'Oil & Wet',
+    description: 'Iconic opaque painterly round brush with subtle bristle sheen and painterly blend',
+    settings: {
+      presetId: 'procreate-round-brush',
+      size: 40,
+      hardness: 82,
+      opacity: 94,
+      flow: 86,
+      spacing: 9,
+      smoothing: 24,
+      pullString: false,
+      tipShape: 'oil',
+      roundness: 92,
+      angle: 0,
+      angleFollowsStroke: true,
+      bristleCount: 14,
+      bristleStreaks: 32,
+      wetness: 28,
+      paintLoad: 82,
+      pigmentMix: true,
+      textureId: 'canvas',
+      textureScale: 110,
+      textureDepth: 22,
+    },
+  },
+  {
+    id: 'procreate-flat-brush',
+    name: 'Procreate Flat Brush',
+    category: 'Oil & Wet',
+    description: 'Chiseled filbert flat painting brush that follows stroke angle with rich impasto edge',
+    settings: {
+      presetId: 'procreate-flat-brush',
+      size: 48,
+      hardness: 88,
+      opacity: 95,
+      flow: 88,
+      spacing: 8,
+      smoothing: 20,
+      pullString: false,
+      tipShape: 'bristle',
+      roundness: 32,
+      angle: 0,
+      angleFollowsStroke: true,
+      bristleCount: 18,
+      bristleStreaks: 58,
+      impastoDepth: 42,
+      wetness: 38,
+      paintLoad: 78,
+      pigmentMix: true,
+      textureId: 'belgian-linen',
+      textureScale: 100,
+      textureDepth: 34,
+    },
+  },
+  {
+    id: 'procreate-nikko-rull',
+    name: 'Procreate Nikko Rull',
+    category: 'Oil & Wet',
+    description: 'Fan-favorite textured gouache & concept-art flat brush with gritty dry edge',
+    settings: {
+      presetId: 'procreate-nikko-rull',
+      size: 52,
+      hardness: 78,
+      opacity: 92,
+      flow: 82,
+      spacing: 10,
+      smoothing: 18,
+      pullString: false,
+      tipShape: 'bristle',
+      roundness: 48,
+      angle: 12,
+      angleFollowsStroke: true,
+      angleJitter: 6,
+      bristleCount: 20,
+      bristleStreaks: 64,
+      wetness: 30,
+      paintLoad: 74,
+      pigmentMix: true,
+      textureId: 'rough-grain',
+      textureScale: 115,
+      textureDepth: 66,
+      granulation: 44,
+    },
+  },
+  {
+    id: 'procreate-tamar',
+    name: 'Procreate Tamar',
+    category: 'Oil & Wet',
+    description: 'Organic painterly oil-gouache brush with rich grain drag and warm impasto texture',
+    settings: {
+      presetId: 'procreate-tamar',
+      size: 44,
+      hardness: 70,
+      opacity: 90,
+      flow: 78,
+      spacing: 11,
+      smoothing: 20,
+      pullString: false,
+      tipShape: 'oil',
+      roundness: 74,
+      angle: 20,
+      angleFollowsStroke: true,
+      bristleCount: 16,
+      bristleStreaks: 50,
+      impastoDepth: 55,
+      wetness: 45,
+      paintLoad: 70,
+      pigmentMix: true,
+      textureId: 'canvas',
+      textureScale: 120,
+      textureDepth: 58,
+    },
+  },
+  {
+    id: 'procreate-soft-airbrush',
+    name: 'Procreate Soft Airbrush',
+    category: 'Airbrushing',
+    description: 'Silky feather-edge studio airbrush for seamless shading, blush, and atmospheric glow',
+    settings: {
+      presetId: 'procreate-soft-airbrush',
+      size: 76,
+      hardness: 0,
+      opacity: 72,
+      flow: 34,
+      spacing: 10,
+      smoothing: 22,
+      streamline: 15,
+      pullString: false,
+      tipShape: 'airbrush',
+      roundness: 100,
+      angle: 0,
+      textureId: 'none',
+      wetness: 0,
+    },
+  },
+  {
+    id: 'procreate-script',
+    name: 'Procreate Script',
+    category: 'Calligraphy',
+    description: 'Expressive pointed-nib calligraphy script brush with high StreamLine flourish',
+    settings: {
+      presetId: 'procreate-script',
+      size: 20,
+      hardness: 96,
+      opacity: 100,
+      flow: 100,
+      spacing: 4,
+      smoothing: 78,
+      streamline: 82,
+      pullString: true,
+      tipShape: 'calligraphy',
+      roundness: 38,
+      angle: 32,
+      angleFollowsStroke: false,
+      taperStart: 42,
+      taperEnd: 52,
+      pressureGamma: 0.82,
+      textureId: 'none',
+      wetness: 0,
+    },
+  },
+  {
+    id: 'procreate-old-brush',
+    name: 'Procreate Old Brush',
+    category: 'Watercolor',
+    description: 'Classic split-bristle watercolor wash brush with wet blooms & Arches paper granulation',
+    settings: {
+      presetId: 'procreate-old-brush',
+      size: 46,
+      hardness: 42,
+      opacity: 68,
+      flow: 54,
+      spacing: 12,
+      smoothing: 22,
+      pullString: false,
+      tipShape: 'watercolor',
+      roundness: 78,
+      angle: 0,
+      angleFollowsStroke: true,
+      bristleCount: 15,
+      bristleStreaks: 44,
+      wetness: 52,
+      paintLoad: 68,
+      wetEdges: true,
+      pigmentMix: true,
+      granulation: 72,
+      waterDiffusion: 64,
+      textureId: 'arches',
+      textureScale: 105,
+      textureDepth: 66,
+    },
+  },
+  {
+    id: 'procreate-lightpen',
+    name: 'Procreate Lightpen',
+    category: 'Luminance',
+    description: 'Luminous neon core & glowing halo pen for magical highlights, sci-fi rims, and sparkles',
+    settings: {
+      presetId: 'procreate-lightpen',
+      size: 26,
+      hardness: 12,
+      opacity: 96,
+      flow: 88,
+      spacing: 6,
+      smoothing: 48,
+      streamline: 45,
+      pullString: true,
+      tipShape: 'airbrush',
+      roundness: 100,
+      angle: 0,
+      taperStart: 30,
+      taperEnd: 38,
+      brightnessJitter: 14,
+      hueJitter: 6,
+      textureId: 'none',
+      wetness: 0,
+    },
+  },
+  // -------------------------------------------------------------------------
+  // Expanded Procreate Signature Sets (21 Additional Procreate Brushes)
+  // -------------------------------------------------------------------------
+  {
+    id: 'procreate-derwent',
+    name: 'Derwent',
+    category: 'Sketch',
+    description: 'Gritty colored-pencil tooth with tactile pressure buildup for life drawing & rendering',
+    settings: {
+      presetId: 'procreate-derwent',
+      size: 14,
+      hardness: 64,
+      opacity: 84,
+      flow: 62,
+      spacing: 8,
+      smoothing: 18,
+      streamline: 12,
+      tipShape: 'chalk',
+      roundness: 72,
+      angle: 24,
+      angleJitter: 22,
+      sizeJitter: 10,
+      textureId: 'rough-grain',
+      textureScale: 90,
+      textureDepth: 80,
+      granulation: 36,
+    },
+  },
+  {
+    id: 'procreate-narinder',
+    name: 'Narinder Pencil',
+    category: 'Sketch',
+    description: 'Crisp high-contrast animation & storyboard pencil with organic paper drag',
+    settings: {
+      presetId: 'procreate-narinder',
+      size: 11,
+      hardness: 78,
+      opacity: 92,
+      flow: 78,
+      spacing: 6,
+      smoothing: 26,
+      streamline: 20,
+      tipShape: 'charcoal',
+      roundness: 76,
+      angle: 18,
+      angleJitter: 12,
+      textureId: 'fabriano',
+      textureScale: 78,
+      textureDepth: 68,
+    },
+  },
+  {
+    id: 'procreate-mercury',
+    name: 'Mercury',
+    category: 'Inking',
+    description: 'Organic textured comic brush pen with slightly rough ink bleed along edges',
+    settings: {
+      presetId: 'procreate-mercury',
+      size: 16,
+      hardness: 94,
+      opacity: 100,
+      flow: 96,
+      spacing: 5,
+      smoothing: 50,
+      streamline: 54,
+      pullString: true,
+      tipShape: 'round',
+      roundness: 92,
+      angleJitter: 10,
+      sizeJitter: 8,
+      taperStart: 32,
+      taperEnd: 46,
+      textureId: 'washi',
+      textureScale: 85,
+      textureDepth: 34,
+    },
+  },
+  {
+    id: 'procreate-gesinski-ink',
+    name: 'Gesinski Ink',
+    category: 'Inking',
+    description: 'Expressive fine-art nib with dry-bristle splits and bold dynamic line weight',
+    settings: {
+      presetId: 'procreate-gesinski-ink',
+      size: 20,
+      hardness: 92,
+      opacity: 98,
+      flow: 94,
+      spacing: 6,
+      smoothing: 42,
+      streamline: 40,
+      tipShape: 'bristle',
+      bristleCount: 10,
+      roundness: 68,
+      angleFollowsStroke: true,
+      taperStart: 34,
+      taperEnd: 50,
+      textureId: 'rough-grain',
+      textureScale: 92,
+      textureDepth: 45,
+    },
+  },
+  {
+    id: 'procreate-tinderbox',
+    name: 'Tinderbox',
+    category: 'Inking',
+    description: 'Dry charcoal-edged ink pen beloved for editorial illustration and storybook lines',
+    settings: {
+      presetId: 'procreate-tinderbox',
+      size: 18,
+      hardness: 88,
+      opacity: 96,
+      flow: 90,
+      spacing: 7,
+      smoothing: 36,
+      streamline: 32,
+      tipShape: 'charcoal',
+      roundness: 74,
+      angleFollowsStroke: true,
+      taperStart: 24,
+      taperEnd: 38,
+      textureId: 'laid-pastel',
+      textureScale: 95,
+      textureDepth: 62,
+    },
+  },
+  {
+    id: 'procreate-chalk-calligraphy',
+    name: 'Chalk Calligraphy',
+    category: 'Calligraphy',
+    description: 'Textured hand-lettering chalk nib with crisp thick downstrokes and StreamLine',
+    settings: {
+      presetId: 'procreate-chalk-calligraphy',
+      size: 26,
+      hardness: 86,
+      opacity: 94,
+      flow: 88,
+      spacing: 6,
+      smoothing: 66,
+      streamline: 70,
+      pullString: true,
+      tipShape: 'calligraphy',
+      roundness: 34,
+      angle: 38,
+      taperStart: 20,
+      taperEnd: 28,
+      textureId: 'rough-grain',
+      textureScale: 100,
+      textureDepth: 56,
+    },
+  },
+  {
+    id: 'procreate-streaking',
+    name: 'Streaking',
+    category: 'Calligraphy',
+    description: 'Dry split-nib brush lettering pen with expressive dry-brush tails',
+    settings: {
+      presetId: 'procreate-streaking',
+      size: 28,
+      hardness: 90,
+      opacity: 96,
+      flow: 90,
+      spacing: 6,
+      smoothing: 64,
+      streamline: 68,
+      pullString: true,
+      tipShape: 'rake',
+      bristleCount: 14,
+      roundness: 42,
+      angle: 28,
+      angleFollowsStroke: true,
+      taperStart: 30,
+      taperEnd: 54,
+      textureId: 'washi',
+      textureScale: 110,
+      textureDepth: 48,
+    },
+  },
+  {
+    id: 'procreate-turpentine',
+    name: 'Turpentine',
+    category: 'Oil & Wet',
+    description: 'Thinned oil solvent brush that breaks pigment into atmospheric painterly washes',
+    settings: {
+      presetId: 'procreate-turpentine',
+      size: 56,
+      hardness: 54,
+      opacity: 82,
+      flow: 72,
+      spacing: 9,
+      smoothing: 20,
+      tipShape: 'oil',
+      bristleCount: 16,
+      roundness: 62,
+      angleFollowsStroke: true,
+      wetness: 76,
+      paintLoad: 48,
+      depletionRate: 40,
+      smudgeStrength: 46,
+      bristleStreaks: 64,
+      pigmentMix: true,
+      textureId: 'belgian-linen',
+      textureScale: 115,
+      textureDepth: 52,
+    },
+  },
+  {
+    id: 'procreate-salamanca',
+    name: 'Salamanca',
+    category: 'Artistic',
+    description: 'Warm expressive gallery oil-pastel brush with bold woven grain and soft blending',
+    settings: {
+      presetId: 'procreate-salamanca',
+      size: 48,
+      hardness: 66,
+      opacity: 90,
+      flow: 82,
+      spacing: 10,
+      smoothing: 22,
+      tipShape: 'oil',
+      bristleCount: 14,
+      roundness: 68,
+      angleFollowsStroke: true,
+      wetness: 42,
+      paintLoad: 78,
+      impastoDepth: 48,
+      pigmentMix: true,
+      textureId: 'canvas',
+      textureScale: 120,
+      textureDepth: 66,
+    },
+  },
+  {
+    id: 'procreate-hartz',
+    name: 'Hartz',
+    category: 'Artistic',
+    description: 'Textured dry-scumble impasto brush for dramatic sky clouds, rock, and foliage planes',
+    settings: {
+      presetId: 'procreate-hartz',
+      size: 58,
+      hardness: 60,
+      opacity: 86,
+      flow: 74,
+      spacing: 13,
+      smoothing: 18,
+      tipShape: 'chalk',
+      roundness: 58,
+      angleJitter: 28,
+      sizeJitter: 14,
+      wetness: 26,
+      paintLoad: 80,
+      textureId: 'rough-watercolor',
+      textureScale: 125,
+      textureDepth: 76,
+      granulation: 54,
+    },
+  },
+  {
+    id: 'procreate-wet-acrylic',
+    name: 'Wet Acrylic',
+    category: 'Artistic',
+    description: 'Heavy-body satin acrylic with crisp bristle ribbons and lush color carry',
+    settings: {
+      presetId: 'procreate-wet-acrylic',
+      size: 46,
+      hardness: 84,
+      opacity: 96,
+      flow: 90,
+      spacing: 8,
+      smoothing: 22,
+      tipShape: 'bristle',
+      bristleCount: 18,
+      roundness: 46,
+      angleFollowsStroke: true,
+      wetness: 52,
+      paintLoad: 72,
+      bristleStreaks: 78,
+      impastoDepth: 58,
+      pigmentMix: true,
+      textureId: 'canvas',
+      textureScale: 105,
+      textureDepth: 34,
+    },
+  },
+  {
+    id: 'procreate-medium-airbrush',
+    name: 'Medium Airbrush',
+    category: 'Airbrushing',
+    description: 'Balanced studio airbrush for form shading, soft cel gradients, and skin tones',
+    settings: {
+      presetId: 'procreate-medium-airbrush',
+      size: 54,
+      hardness: 35,
+      opacity: 84,
+      flow: 52,
+      spacing: 9,
+      smoothing: 22,
+      streamline: 16,
+      tipShape: 'airbrush',
+      roundness: 100,
+      textureId: 'none',
+    },
+  },
+  {
+    id: 'procreate-hard-airbrush',
+    name: 'Hard Airbrush',
+    category: 'Airbrushing',
+    description: 'Crisp high-density airbrush with clean edges for graphic illustration & cel highlights',
+    settings: {
+      presetId: 'procreate-hard-airbrush',
+      size: 38,
+      hardness: 82,
+      opacity: 96,
+      flow: 84,
+      spacing: 7,
+      smoothing: 24,
+      streamline: 20,
+      tipShape: 'round',
+      roundness: 100,
+      textureId: 'none',
+    },
+  },
+  {
+    id: 'procreate-charcoal-block',
+    name: 'Charcoal Block',
+    category: 'Charcoal',
+    description: 'Broad compressed charcoal block for rapid tonal massing and dramatic chiaroscuro',
+    settings: {
+      presetId: 'procreate-charcoal-block',
+      size: 62,
+      hardness: 58,
+      opacity: 88,
+      flow: 72,
+      spacing: 12,
+      smoothing: 14,
+      tipShape: 'charcoal',
+      roundness: 38,
+      angle: 22,
+      angleFollowsStroke: true,
+      textureId: 'laid-pastel',
+      textureScale: 115,
+      textureDepth: 84,
+      granulation: 48,
+    },
+  },
+  {
+    id: 'procreate-vine-charcoal',
+    name: 'Vine Charcoal',
+    category: 'Charcoal',
+    description: 'Soft powdery willow vine charcoal that smudges effortlessly for figure gestures',
+    settings: {
+      presetId: 'procreate-vine-charcoal',
+      size: 28,
+      hardness: 44,
+      opacity: 76,
+      flow: 58,
+      spacing: 10,
+      smoothing: 18,
+      tipShape: 'charcoal',
+      roundness: 64,
+      angleJitter: 20,
+      wetness: 22,
+      paintLoad: 84,
+      smudgeStrength: 28,
+      textureId: 'fabriano',
+      textureScale: 100,
+      textureDepth: 74,
+    },
+  },
+  {
+    id: 'procreate-water-wash',
+    name: 'Water Wash',
+    category: 'Watercolor',
+    description: 'Luminous transparent wet-on-wet watercolor glaze with soft capillary blooms',
+    settings: {
+      presetId: 'procreate-water-wash',
+      size: 74,
+      hardness: 18,
+      opacity: 52,
+      flow: 28,
+      spacing: 6,
+      smoothing: 26,
+      tipShape: 'watercolor',
+      roundness: 92,
+      wetness: 70,
+      paintLoad: 54,
+      wetEdges: true,
+      granulation: 66,
+      waterDiffusion: 76,
+      pigmentMix: true,
+      textureId: 'watercolor-paper',
+      textureScale: 120,
+      textureDepth: 62,
+    },
+  },
+  {
+    id: 'procreate-bokeh-lights',
+    name: 'Bokeh Lights',
+    category: 'Luminance',
+    description: 'Scattered translucent lens-bokeh orbs with subtle hue & brightness sparkle',
+    settings: {
+      presetId: 'procreate-bokeh-lights',
+      size: 46,
+      hardness: 88,
+      opacity: 68,
+      flow: 65,
+      spacing: 68,
+      tipShape: 'round',
+      roundness: 100,
+      scatter: 145,
+      scatterCount: 3,
+      sizeJitter: 62,
+      opacityJitter: 48,
+      hueJitter: 14,
+      brightnessJitter: 28,
+      textureId: 'none',
+    },
+  },
+  {
+    id: 'procreate-glimmer',
+    name: 'Glimmer',
+    category: 'Luminance',
+    description: 'Stardust shimmer trail scattering pinpoint glowing motes along your brush path',
+    settings: {
+      presetId: 'procreate-glimmer',
+      size: 32,
+      hardness: 40,
+      opacity: 92,
+      flow: 84,
+      spacing: 46,
+      tipShape: 'splatter',
+      roundness: 100,
+      angleJitter: 100,
+      scatter: 120,
+      scatterCount: 4,
+      sizeJitter: 68,
+      opacityJitter: 40,
+      hueJitter: 10,
+      brightnessJitter: 34,
+      textureId: 'none',
+    },
+  },
+  {
+    id: 'procreate-nebula',
+    name: 'Nebula',
+    category: 'Luminance',
+    description: 'Volumetric cosmic dust cloud brush with velvety dual-grain atmospheric glow',
+    settings: {
+      presetId: 'procreate-nebula',
+      size: 96,
+      hardness: 0,
+      opacity: 54,
+      flow: 34,
+      spacing: 18,
+      tipShape: 'airbrush',
+      roundness: 88,
+      angleJitter: 100,
+      scatter: 48,
+      hueJitter: 22,
+      saturationJitter: 18,
+      brightnessJitter: 24,
+      textureId: 'noise',
+      textureScale: 135,
+      textureDepth: 48,
+    },
+  },
+  {
+    id: 'procreate-noise-brush',
+    name: 'Noise Brush',
+    category: 'FX & Texture',
+    description: 'Risograph & stippled grain shader for retro editorial texture and shadow dithering',
+    settings: {
+      presetId: 'procreate-noise-brush',
+      size: 56,
+      hardness: 30,
+      opacity: 78,
+      flow: 58,
+      spacing: 14,
+      tipShape: 'chalk',
+      roundness: 95,
+      angleJitter: 100,
+      scatter: 32,
+      textureId: 'noise',
+      textureScale: 75,
+      textureDepth: 88,
+    },
+  },
+  {
+    id: 'procreate-reed',
+    name: 'Reed',
+    category: 'Organic',
+    description: 'Organic natural-fiber textured foliage & botanical shading brush with rich leaf tooth',
+    settings: {
+      presetId: 'procreate-reed',
+      size: 44,
+      hardness: 74,
+      opacity: 90,
+      flow: 84,
+      spacing: 24,
+      tipShape: 'rake',
+      bristleCount: 16,
+      roundness: 60,
+      angleFollowsStroke: true,
+      angleJitter: 26,
+      scatter: 54,
+      scatterCount: 2,
+      sizeJitter: 32,
+      hueJitter: 12,
+      brightnessJitter: 18,
+      textureId: 'washi',
+      textureScale: 100,
+      textureDepth: 54,
+    },
+  },
 ];
 
 export type BrushMode =
@@ -1113,7 +2085,46 @@ const MAX_STAMP_CACHE = 128;
 const stampCache = new Map<string, HTMLCanvasElement>();
 const grainCache = new Map<BrushTextureId, HTMLCanvasElement>();
 const grainHeightCache = new Map<BrushTextureId, { data: Uint8ClampedArray; w: number; h: number }>();
-const customTipImageCache = new Map<string, HTMLImageElement>();
+const customTipImageCache = new Map<string, HTMLImageElement | HTMLCanvasElement>();
+const customTipLoadListeners = new Set<() => void>();
+
+function hashTipUrl(str: string): string {
+  let h1 = 0x811c9dc5;
+  for (let i = 0; i < str.length; i++) {
+    h1 ^= str.charCodeAt(i);
+    h1 = Math.imul(h1, 0x01000193);
+  }
+  return `${str.length}:${(h1 >>> 0).toString(36)}`;
+}
+
+export function subscribeCustomTipLoad(listener: () => void): () => void {
+  customTipLoadListeners.add(listener);
+  return () => {
+    customTipLoadListeners.delete(listener);
+  };
+}
+
+/**
+ * Registers a Tip Creator HTMLCanvasElement synchronously for a given dataUrl so
+ * brush stamps render immediately on the scratchpad and live canvas with zero async lag.
+ */
+export function registerCustomTipCanvas(dataUrl: string, sourceCanvas: HTMLCanvasElement): void {
+  if (!dataUrl || typeof document === 'undefined') return;
+  const copy = document.createElement('canvas');
+  copy.width = Math.max(1, sourceCanvas.width);
+  copy.height = Math.max(1, sourceCanvas.height);
+  const cctx = copy.getContext('2d');
+  if (cctx) {
+    cctx.drawImage(sourceCanvas, 0, 0, copy.width, copy.height);
+  }
+  customTipImageCache.set(dataUrl, copy);
+  for (const k of Array.from(stampCache.keys())) {
+    if (k.startsWith('custom|')) {
+      stampCache.delete(k);
+    }
+  }
+  brushThumbCache.clear();
+}
 
 function seededRand(seed: number): () => number {
   let s = seed | 0 || 1234567;
@@ -1125,6 +2136,7 @@ function seededRand(seed: number): () => number {
 
 export function clearBrushCaches(): void {
   stampCache.clear();
+  brushThumbCache.clear();
 }
 
 /**
@@ -1158,11 +2170,31 @@ export function getBrushCacheStats(): { stampEntries: number; grainEntries: numb
   return { stampEntries: stampCache.size, grainEntries: grainCache.size };
 }
 
-function getOrLoadCustomTip(dataUrl: string): HTMLImageElement | null {
-  if (!dataUrl || typeof Image === 'undefined') return null;
+function getOrLoadCustomTip(dataUrl: string): HTMLImageElement | HTMLCanvasElement | null {
+  if (!dataUrl) return null;
   const existing = customTipImageCache.get(dataUrl);
-  if (existing) return existing.complete && existing.naturalWidth > 0 ? existing : null;
+  if (existing) {
+    if (typeof HTMLCanvasElement !== 'undefined' && existing instanceof HTMLCanvasElement) {
+      return existing.width > 0 && existing.height > 0 ? existing : null;
+    }
+    const imgEl = existing as HTMLImageElement;
+    return imgEl.complete && imgEl.naturalWidth > 0 ? imgEl : null;
+  }
+  if (typeof Image === 'undefined') return null;
   const img = new Image();
+  img.onload = () => {
+    for (const k of Array.from(stampCache.keys())) {
+      if (k.startsWith('custom|')) stampCache.delete(k);
+    }
+    brushThumbCache.clear();
+    for (const fn of customTipLoadListeners) {
+      try {
+        fn();
+      } catch {
+        // ignore listener failure
+      }
+    }
+  };
   img.src = dataUrl;
   customTipImageCache.set(dataUrl, img);
   return img.complete && img.naturalWidth > 0 ? img : null;
@@ -1175,6 +2207,29 @@ function getGrainCanvas(textureId: BrushTextureId): HTMLCanvasElement | null {
   if (textureId === 'none' || typeof document === 'undefined') return null;
   const cached = grainCache.get(textureId);
   if (cached) return cached;
+
+  const physicalPaper = brushTextureToPaperPreset(textureId);
+  if (physicalPaper) {
+    const size = 256;
+    const hmap = generatePaperHeightmap(physicalPaper, size);
+    const c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return null;
+    const img = ctx.createImageData(size, size);
+    const d = img.data;
+    for (let i = 0; i < size * size; i++) {
+      const o = i * 4;
+      d[o] = 255;
+      d[o + 1] = 255;
+      d[o + 2] = 255;
+      d[o + 3] = clampByte(hmap[i] * 255);
+    }
+    ctx.putImageData(img, 0, 0);
+    grainCache.set(textureId, c);
+    return c;
+  }
 
   const size = 128;
   const c = document.createElement('canvas');
@@ -1190,17 +2245,7 @@ function getGrainCanvas(textureId: BrushTextureId): HTMLCanvasElement | null {
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
       let v = 1;
-      if (textureId === 'canvas') {
-        const warp = Math.sin((x / size) * Math.PI * 32) * 0.5 + 0.5;
-        const weft = Math.sin((y / size) * Math.PI * 32) * 0.5 + 0.5;
-        const weave = ((x >> 2) + (y >> 2)) % 2 === 0 ? warp * 0.7 + weft * 0.3 : weft * 0.7 + warp * 0.3;
-        v = 0.25 + weave * 0.65 + (rng() - 0.5) * 0.14;
-      } else if (textureId === 'watercolor-paper') {
-        const wave1 = Math.sin(x * 0.19 + Math.cos(y * 0.17) * 1.4);
-        const wave2 = Math.cos(y * 0.23 - Math.sin(x * 0.13) * 1.2);
-        const tooth = (wave1 + wave2) * 0.25 + 0.5;
-        v = Math.max(0.08, Math.min(1, tooth * 0.75 + rng() * 0.32));
-      } else if (textureId === 'rough-grain') {
+      if (textureId === 'rough-grain') {
         const n1 = rng();
         const n2 = Math.sin(x * 0.45) * Math.cos(y * 0.45) * 0.2;
         v = n1 > 0.28 ? Math.min(1, 0.35 + n1 * 0.65 + n2) : 0.05;
@@ -1249,7 +2294,7 @@ function getCachedTipStamp(
   const qR = radius > 40 ? Math.max(2, Math.round(radius / 2) * 2) : Math.max(1, Math.round(radius));
   const qHard = Math.round(hardness / 5) * 5;
   const qBristles = Math.max(4, Math.min(32, Math.round(bristleCount)));
-  const customKey = tipShape === 'custom' && customTipDataUrl ? customTipDataUrl.slice(-24) : '';
+  const customKey = tipShape === 'custom' && customTipDataUrl ? hashTipUrl(customTipDataUrl) : '';
   const key = `${tipShape}|${qR}|${qHard}|${qBristles}|${wetEdges ? 1 : 0}|${r},${g},${b}|${customKey}`;
 
   const hit = stampCache.get(key);
@@ -1271,6 +2316,7 @@ function getCachedTipStamp(
 
   const rgbStr = `${r},${g},${b}`;
   const rng = seededRand(qBristles * 97 + qR * 13 + tipShape.length * 41);
+  let skipCache = false;
 
   if (tipShape === 'custom' && customTipDataUrl) {
     const tipImg = getOrLoadCustomTip(customTipDataUrl);
@@ -1281,6 +2327,8 @@ function getCachedTipStamp(
       ctx.fillRect(0, 0, dim, dim);
       ctx.globalCompositeOperation = 'source-over';
     } else {
+      // Do NOT poison stampCache with a temporary placeholder circle while async decode is pending
+      skipCache = true;
       ctx.fillStyle = `rgb(${rgbStr})`;
       ctx.beginPath();
       ctx.arc(cx, cy, qR, 0, Math.PI * 2);
@@ -1401,13 +2449,40 @@ function getCachedTipStamp(
     }
   }
 
-  // LRU eviction
-  if (stampCache.size >= MAX_STAMP_CACHE) {
-    const firstKey = stampCache.keys().next().value;
-    if (firstKey) stampCache.delete(firstKey);
+  // LRU eviction (skip storing fallback circles for still-loading custom tips)
+  if (!skipCache) {
+    if (stampCache.size >= MAX_STAMP_CACHE) {
+      const firstKey = stampCache.keys().next().value;
+      if (firstKey) stampCache.delete(firstKey);
+    }
+    stampCache.set(key, c);
   }
-  stampCache.set(key, c);
   return c;
+}
+
+/**
+ * Returns the exact LRU-cached brush dab stamp canvas that will be stamped on click,
+ * enabling true WYSIWYG brush cursor previews for every procedural & custom brush tip.
+ */
+export function getBrushCursorStampCanvas(
+  brush: BrushSettings,
+  fgHex: string,
+  isEraser = false,
+): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  const rgb = isEraser ? { r: 56, g: 189, b: 248 } : hexToRgb(fgHex);
+  const previewR = Math.max(4, Math.min(96, Math.round(brush.size / 2)));
+  return getCachedTipStamp(
+    brush.tipShape,
+    previewR,
+    brush.hardness,
+    brush.bristleCount ?? 12,
+    Boolean(brush.wetEdges),
+    rgb.r,
+    rgb.g,
+    rgb.b,
+    brush.customTipDataUrl,
+  );
 }
 
 // Reusable scratch canvas for textured dabs & smudge/heal patches (zero per-dab GC!)
@@ -1723,7 +2798,7 @@ function sampleCanvasPixel(
   const px = Math.round(x);
   const py = Math.round(y);
   if (px < 0 || py < 0 || px >= canvas.width || py >= canvas.height) return null;
-  const ctx = canvas.getContext('2d');
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) return null;
   const data = ctx.getImageData(px, py, 1, 1).data;
   return { r: data[0], g: data[1], b: data[2], a: data[3] };
@@ -1782,7 +2857,15 @@ function sampleCompositePixel(
  * Samples real paper-grain height (0..1) from the cached procedural grain tile in world space.
  */
 function sampleGrainHeight01(texId: BrushTextureId, x: number, y: number, textureScalePct = 100): number {
+  const docPaper = getActiveDocumentPaper();
+  if (docPaper.coupleWithBrushes && docPaper.presetId !== 'smooth-studio') {
+    return samplePaperHeightAt(docPaper.presetId, x, y, docPaper.scale);
+  }
   const id: BrushTextureId = texId && texId !== 'none' ? texId : 'watercolor-paper';
+  const mappedPaper = brushTextureToPaperPreset(id);
+  if (mappedPaper) {
+    return samplePaperHeightAt(mappedPaper, x, y, textureScalePct);
+  }
   let entry = grainHeightCache.get(id);
   if (!entry) {
     const gCanvas = getGrainCanvas(id);

@@ -163,10 +163,10 @@ export const CurvesModal: React.FC<CurvesModalProps> = ({ layer, onApply, onClos
       role="dialog"
       aria-modal="true"
       aria-label="Curves Adjustment"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 max-md:items-end max-md:p-0 max-md:bg-black/20"
     >
-      <div className="w-full max-w-4xl bg-[var(--ps-bg-panel)] border border-[var(--ps-border-subtle)] rounded-md shadow-2xl overflow-hidden flex flex-col">
-        <div className="px-4 py-2.5 bg-[var(--ps-bg-panel-header)] border-b border-[var(--ps-border)] flex items-center justify-between">
+      <div className="w-full max-w-4xl max-h-[90dvh] max-md:max-h-[76dvh] max-md:rounded-t-2xl max-md:rounded-b-none bg-[var(--ps-bg-panel)] border border-[var(--ps-border-subtle)] rounded-md shadow-2xl overflow-hidden flex flex-col">
+        <div className="px-4 py-2.5 bg-[var(--ps-bg-panel-header)] border-b border-[var(--ps-border)] flex items-center justify-between shrink-0">
           <h2 className="text-xs font-semibold flex items-center gap-2">
             <TrendingUp className="w-4 h-4 text-[var(--ps-accent-bright)]" /> Curves (Ctrl+M) — {layer.name}
           </h2>
@@ -180,13 +180,13 @@ export const CurvesModal: React.FC<CurvesModalProps> = ({ layer, onApply, onClos
           </button>
         </div>
 
-        <div className="p-4 grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
+        <div className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-4 grid grid-cols-1 md:grid-cols-12 gap-3 sm:gap-4 items-start">
           {/* Live Preview */}
           <div className="md:col-span-7 space-y-2">
-            <div className="bg-[var(--ps-bg-canvas)] border border-[var(--ps-border)] rounded p-2 flex items-center justify-center min-h-[280px] relative">
+            <div className="bg-[var(--ps-bg-canvas)] border border-[var(--ps-border)] rounded p-2 flex items-center justify-center min-h-[120px] md:min-h-[280px] relative">
               <canvas
                 ref={previewRef}
-                className="max-w-full max-h-[360px] object-contain ps-checkerboard border border-black/30"
+                className="max-w-full max-h-[145px] md:max-h-[360px] object-contain ps-checkerboard border border-black/30"
               />
               {showOriginal && (
                 <span className="absolute left-3 top-3 px-2 py-0.5 text-[10px] font-semibold bg-black/70 text-amber-300 rounded">
@@ -261,7 +261,7 @@ export const CurvesModal: React.FC<CurvesModalProps> = ({ layer, onApply, onClos
             </div>
 
             {/* Interactive SVG Tone Curve Grid */}
-            <div className="bg-[#121418] border border-[var(--ps-border-subtle)] rounded p-2">
+            <div className="bg-[#121418] border border-[var(--ps-border-subtle)] rounded p-2 max-w-[230px] md:max-w-none mx-auto w-full">
               <svg
                 ref={svgRef}
                 viewBox="0 0 255 255"

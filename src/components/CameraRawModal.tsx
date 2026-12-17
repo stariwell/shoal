@@ -255,9 +255,9 @@ export const CameraRawModal: React.FC<CameraRawModalProps> = ({ layer, onApply, 
       role="dialog"
       aria-modal="true"
       aria-label="Shoal Camera Raw Filter"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3 sm:p-5"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3 sm:p-5 max-md:items-end max-md:p-0 max-md:bg-black/20"
     >
-      <div className="w-full max-w-[1160px] h-[88vh] bg-[var(--ps-bg-panel)] border border-[var(--ps-border-subtle)] rounded-md shadow-2xl flex flex-col overflow-hidden">
+      <div className="w-full max-w-[1160px] h-[88vh] max-md:h-[82dvh] max-md:rounded-t-2xl max-md:rounded-b-none bg-[var(--ps-bg-panel)] border border-[var(--ps-border-subtle)] rounded-md shadow-2xl flex flex-col overflow-hidden">
         {/* Top Studio Header */}
         <div className="px-4 py-2.5 bg-[var(--ps-bg-panel-header)] border-b border-[var(--ps-border)] flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2.5">
@@ -299,9 +299,9 @@ export const CameraRawModal: React.FC<CameraRawModalProps> = ({ layer, onApply, 
         {/* Main Workspace: Preview Left + Sliders Right */}
         <div className="flex-1 flex flex-col md:flex-row min-h-0">
           {/* Live Interactive Preview Stage */}
-          <div className="flex-1 bg-[var(--ps-bg-canvas)] flex flex-col min-h-0 relative">
+          <div className="flex-1 max-md:flex-none max-md:h-[30dvh] bg-[var(--ps-bg-canvas)] flex flex-col min-h-0 relative">
             <div
-              className="flex-1 flex items-center justify-center p-4 overflow-hidden relative select-none"
+              className="flex-1 flex items-center justify-center p-2 sm:p-4 overflow-hidden relative select-none"
               onPointerMove={(e) => {
                 if (draggingSplitRef.current && splitView) {
                   updateSplitFromClientX(e.clientX);
@@ -320,7 +320,7 @@ export const CameraRawModal: React.FC<CameraRawModalProps> = ({ layer, onApply, 
                       updateSplitFromClientX(e.clientX);
                     }
                   }}
-                  className={`max-w-full max-h-[66vh] object-contain block ${splitView ? 'cursor-ew-resize' : ''}`}
+                  className={`max-w-full max-h-[21dvh] md:max-h-[66vh] object-contain block ${splitView ? 'cursor-ew-resize' : ''}`}
                 />
                 {splitView && (
                   <>
@@ -379,10 +379,10 @@ export const CameraRawModal: React.FC<CameraRawModalProps> = ({ layer, onApply, 
           </div>
 
           {/* Right Panel: Live Histogram + Accordion Controls */}
-          <div className="w-full md:w-[320px] bg-[var(--ps-bg-panel)] border-l border-[var(--ps-border)] flex flex-col min-h-0 shrink-0">
+          <div className="w-full md:w-[320px] flex-1 md:flex-none bg-[var(--ps-bg-panel)] border-t md:border-t-0 md:border-l border-[var(--ps-border)] flex flex-col min-h-0 shrink-0">
             {/* Live RGB Histogram */}
-            <div className="p-3 bg-[var(--ps-bg-app)] border-b border-[var(--ps-border)] shrink-0">
-              <div className="flex items-center justify-between text-[10px] text-[var(--ps-text-muted)] mb-1.5">
+            <div className="p-2.5 sm:p-3 bg-[var(--ps-bg-app)] border-b border-[var(--ps-border)] shrink-0">
+              <div className="flex items-center justify-between text-[10px] text-[var(--ps-text-muted)] mb-1">
                 <span className="font-semibold uppercase tracking-wider">RGB Histogram</span>
                 <span className="font-mono-num">
                   EV {params.exposure >= 0 ? '+' : ''}
@@ -393,7 +393,7 @@ export const CameraRawModal: React.FC<CameraRawModalProps> = ({ layer, onApply, 
                 ref={histCanvasRef}
                 width={288}
                 height={76}
-                className="w-full h-[76px] rounded bg-black/45 border border-[var(--ps-border)]"
+                className="w-full h-[42px] md:h-[76px] rounded bg-black/45 border border-[var(--ps-border)]"
               />
             </div>
 

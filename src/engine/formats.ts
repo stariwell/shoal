@@ -4,7 +4,7 @@ export interface ExportFormatMeta {
   id: ExportFormat;
   ext: string;
   label: string;
-  category: 'Project' | 'Web' | 'Print & Pro' | 'Game & Icon' | 'Vector';
+  category: 'Project' | 'Web' | 'Print & Pro' | 'Game & Icon' | 'Vector' | 'Animation & Rig';
   mime: string;
   description: string;
   supportsQuality: boolean;
@@ -119,10 +119,64 @@ export const EXPORT_FORMAT_META: ExportFormatMeta[] = [
     description: 'Scalable vector graphics for logos, icons & web',
     supportsQuality: false,
   },
+  {
+    id: 'apng',
+    ext: 'apng',
+    label: 'APNG',
+    category: 'Animation & Rig',
+    mime: 'image/apng',
+    description: 'Lossless 24-bit RGBA animated PNG with smooth alpha (zero GIF banding)',
+    supportsQuality: false,
+  },
+  {
+    id: 'gif',
+    ext: 'gif',
+    label: 'GIF',
+    category: 'Animation & Rig',
+    mime: 'image/gif',
+    description: 'Universal GIF89a looping animation from Timeline frames',
+    supportsQuality: false,
+  },
+  {
+    id: 'webm',
+    ext: 'webm',
+    label: 'WEBM',
+    category: 'Animation & Rig',
+    mime: 'video/webm',
+    description: 'Hardware-accelerated VP9/VP8 video capture at exact Timeline FPS',
+    supportsQuality: false,
+  },
+  {
+    id: 'spritesheet-atlas',
+    ext: 'zip',
+    label: 'SHEET+JSON',
+    category: 'Animation & Rig',
+    mime: 'application/zip',
+    description: 'PNG Sprite Sheet + TexturePacker / Phaser / Godot JSON Atlas bundle',
+    supportsQuality: false,
+  },
+  {
+    id: 'png-sequence-zip',
+    ext: 'zip',
+    label: 'PNG SEQ ZIP',
+    category: 'Animation & Rig',
+    mime: 'application/zip',
+    description: 'Numbered lossless PNG image sequence (frame_001.png...) in a ZIP archive',
+    supportsQuality: false,
+  },
+  {
+    id: 'rig-json',
+    ext: 'rig.json',
+    label: '2D RIG JSON',
+    category: 'Animation & Rig',
+    mime: 'application/json',
+    description: 'Spine / Godot / Unity-friendly 2D skeletal rig, mesh weights & keyframes',
+    supportsQuality: false,
+  },
 ];
 
 export const ACCEPTED_IMPORT_EXTENSIONS =
-  '.psd,.shoal,.png,.jpg,.jpeg,.webp,.avif,.gif,.svg,.bmp,.tga,.tif,.tiff,.ico,.abr,.shoalbrush,image/*';
+  '.psd,.shoal,.png,.apng,.jpg,.jpeg,.webp,.avif,.gif,.svg,.bmp,.tga,.tif,.tiff,.ico,.abr,.shoalbrush,.rig.json,.json,image/*';
 
 export interface DecodedBitmap {
   width: number;

@@ -16,7 +16,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import type { BrushSettings, BrushTextureId, BrushTipShape } from '../types/editor';
+import type { BrushSettings, BrushTextureId, BrushTipShape, CanvasPaperPresetId } from '../types/editor';
 import {
   BRUSH_PRESETS,
   BRUSH_TEXTURE_LABELS,
@@ -28,13 +28,20 @@ import {
   drawBrushDab,
   drawBrushSegment,
   parseBrushPack,
+  registerCustomTipCanvas,
   renderBrushStrokePreview,
   serializeBrushPack,
+  subscribeCustomTipLoad,
 } from '../engine/brush';
 import type { BrushCategory, BrushPreset, WetMixReservoir } from '../engine/brush';
 import { abrBrushToDataUrl, parseAbrBuffer } from '../engine/abr';
 import { computeStylusDynamics } from '../engine/tablet';
 import type { PressureCurve, TabletSettings } from '../engine/tablet';
+import {
+  applyPaperTextureToCanvas,
+  createDefaultCanvasPaperSettings,
+  getCanvasPaperPreset,
+} from '../engine/paperTextures';
 
 interface BrushStudioModalProps {
   brush: BrushSettings;
@@ -53,27 +60,57 @@ interface BrushStudioModalProps {
 
 type EngineTab = 'shape' | 'dynamics' | 'scatter' | 'grain' | 'color' | 'wet';
 
-const CATEGORIES: Array<'All' | BrushCategory> = [
+const CATEGORIES: Array<'All' | 'Procreate' | BrushCategory> = [
   'All',
-  'Inking',
+  'Procreate',
   'Sketch',
+  'Inking',
+  'Calligraphy',
   'Oil & Wet',
+  'Artistic',
+  'Airbrushing',
   'Watercolor',
+  'Charcoal',
+  'Luminance',
+  'Organic',
   'FX & Texture',
   'Custom',
 ];
 
-const TEST_SWATCHES = ['#38bdf8', '#f59e0b', '#f43f5e', '#10b981', '#a855f7', '#ffffff', '#18181b'];
+type PadSurfaceId = 'cold-press-300' | 'fabriano-artistico' | 'oil-canvas' | 'smooth-studio' | 'dark-charcoal';
+
+const PAD_SURFACE_OPTIONS: Array<{ id: PadSurfaceId; label: string }> = [
+  { id: 'cold-press-300', label: 'Cold-Press White' },
+  { id: 'fabriano-artistico', label: 'Fabriano White' },
+  { id: 'oil-canvas', label: 'Oil Canvas' },
+  { id: 'smooth-studio', label: 'Smooth White' },
+  { id: 'dark-charcoal', label: 'Dark Studio' },
+];
+
+const TEST_SWATCHES = ['#18181b', '#1d4ed8', '#f43f5e', '#f59e0b', '#10b981', '#a855f7', '#ffffff'];
+
+function isLightHex(hex: string): boolean {
+  const clean = hex.replace('#', '');
+  const full = clean.length === 3 ? clean.split('').map((c) => c + c).join('') : clean;
+  const n = parseInt(full, 16);
+  if (Number.isNaN(n)) return false;
+  const r = (n >> 16) & 255;
+  const g = (n >> 8) & 255;
+  const b = n & 255;
+  return (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.78;
+}
 
 const BrushThumb: React.FC<{ settings: Partial<BrushSettings>; color: string }> = ({ settings, color }) => {
   const ref = useRef<HTMLCanvasElement>(null);
+  const [tick, setTick] = useState(0);
+  useEffect(() => subscribeCustomTipLoad(() => setTick((t) => t + 1)), []);
   useEffect(() => {
     if (!ref.current) return;
     renderBrushStrokePreview(ref.current, createDefaultBrushSettings(settings), color, '#0f172a', {
       darkBg: true,
       pressureCurve: true,
     });
-  }, [settings, color]);
+  }, [settings, color, tick]);
 
   return (
     <canvas
@@ -128,15 +165,20 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
   onNotify,
   onClose,
 }) => {
-  const [category, setCategory] = useState<'All' | BrushCategory>('All');
+  const [category, setCategory] = useState<'All' | 'Procreate' | BrushCategory>('All');
   const [search, setSearch] = useState('');
   const [engineTab, setEngineTab] = useState<EngineTab>('shape');
-  const [padColor, setPadColor] = useState(fgColor);
-  const [darkPad, setDarkPad] = useState(true);
+  const [padColor, setPadColor] = useState(() => (isLightHex(fgColor) ? '#18181b' : fgColor));
+  const [padSurface, setPadSurface] = useState<PadSurfaceId>('cold-press-300');
+  const darkPad = padSurface === 'dark-charcoal';
   const [hasPaintedPad, setHasPaintedPad] = useState(false);
   const [showTipCreator, setShowTipCreator] = useState(false);
   const [newBrushName, setNewBrushName] = useState('');
   const [tipPadEraser, setTipPadEraser] = useState(false);
+  const [tipBrushSize, setTipBrushSize] = useState(14);
+  const [tipBrushHardness, setTipBrushHardness] = useState(85);
+  const [tipSymmetry, setTipSymmetry] = useState<1 | 4 | 8>(1);
+  const [tipPreviewTick, setTipPreviewTick] = useState(0);
   const [libraryWidth, setLibraryWidth] = useState(272);
   const [inspectorWidth, setInspectorWidth] = useState(332);
 
@@ -184,7 +226,11 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
   const filteredBrushes = useMemo(() => {
     const q = search.trim().toLowerCase();
     return allBrushes.filter((b) => {
-      if (category !== 'All' && b.category !== category) return false;
+      if (category === 'Procreate') {
+        if (!b.id.startsWith('procreate-')) return false;
+      } else if (category !== 'All' && b.category !== category) {
+        return false;
+      }
       if (!q) return true;
       return (
         b.name.toLowerCase().includes(q) ||
@@ -205,11 +251,29 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
     const ctx = c.getContext('2d', { willReadFrequently: true });
     if (!ctx) return;
     ctx.clearRect(0, 0, c.width, c.height);
-    ctx.fillStyle = darkPad ? '#16191f' : '#f4f4f6';
-    ctx.fillRect(0, 0, c.width, c.height);
+
+    if (darkPad) {
+      ctx.fillStyle = '#16191f';
+      ctx.fillRect(0, 0, c.width, c.height);
+    } else {
+      const presetId = padSurface as CanvasPaperPresetId;
+      const preset = getCanvasPaperPreset(presetId);
+      // Warm bright archival white paper base + physical textured paper relief
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, c.width, c.height);
+      if (presetId !== 'smooth-studio') {
+        const paperCfg = createDefaultCanvasPaperSettings(presetId);
+        applyPaperTextureToCanvas(ctx, c.width, c.height, {
+          ...paperCfg,
+          strength: Math.max(52, preset.defaultStrength),
+          tintStrength: 32,
+          reliefLight: Math.max(58, preset.defaultReliefLight),
+        });
+      }
+    }
 
     // Subtle reference grid hairlines
-    ctx.strokeStyle = darkPad ? 'rgba(255,255,255,0.035)' : 'rgba(0,0,0,0.045)';
+    ctx.strokeStyle = darkPad ? 'rgba(255,255,255,0.035)' : 'rgba(15,23,42,0.038)';
     ctx.lineWidth = 1;
     for (let x = 40; x < c.width; x += 40) {
       ctx.beginPath();
@@ -264,9 +328,10 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
         u,
       });
     }
+    const padBgHex = darkPad ? '#16191f' : getCanvasPaperPreset(padSurface as CanvasPaperPresetId).paperTintHex;
     for (let i = 1; i < pts.length; i++) {
       drawBrushSegment(ctx, pts[i - 1], pts[i], padColor, sampleBrush, 'brush', pts[i].p, pts[i - 1].p, ctx.canvas, {
-        bgColor,
+        bgColor: padBgHex,
         reservoir: res,
         progressStart: pts[i - 1].u,
         progressEnd: pts[i].u,
@@ -275,28 +340,31 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
     }
   };
 
-  // Re-render live preview ribbon whenever brush params change (unless user is actively painting custom doodles)
+  // Re-render live preview ribbon whenever brush params or pad paper change (and when async custom tips decode)
   useEffect(() => {
     if (!hasPaintedPad) {
       resetScratchpad(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [brush, padColor, bgColor, darkPad, tabletSettings.pressureSize]);
+  }, [brush, padColor, bgColor, padSurface, tabletSettings.pressureSize, tipPreviewTick]);
 
-  // Initialize tip creator pad when toggled open
-  useEffect(() => {
-    if (!showTipCreator || !tipPadRef.current) return;
+  useEffect(
+    () =>
+      subscribeCustomTipLoad(() => {
+        setTipPreviewTick((t) => t + 1);
+      }),
+    [],
+  );
+
+  const seedTipPad = (kind: 'star' | 'spatter' | 'chisel' | 'clear') => {
     const c = tipPadRef.current;
+    if (!c) return;
     const ctx = c.getContext('2d');
     if (!ctx) return;
     ctx.clearRect(0, 0, c.width, c.height);
-    if (brush.customTipDataUrl) {
-      const img = new Image();
-      img.onload = () => ctx.drawImage(img, 0, 0, c.width, c.height);
-      img.src = brush.customTipDataUrl;
-    } else {
-      // Seed a nice organic ink star/petal shape for immediate tweaking
-      ctx.fillStyle = '#ffffff';
+    if (kind === 'clear') return;
+    ctx.fillStyle = '#ffffff';
+    if (kind === 'star') {
       for (let i = 0; i < 9; i++) {
         const a = (i / 9) * Math.PI * 2;
         ctx.beginPath();
@@ -306,8 +374,45 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
       ctx.beginPath();
       ctx.arc(80, 80, 26, 0, Math.PI * 2);
       ctx.fill();
+    } else if (kind === 'spatter') {
+      for (let i = 0; i < 26; i++) {
+        const a = ((i * 137.5) * Math.PI) / 180;
+        const r = 10 + ((i * 23) % 52);
+        const rad = 3 + ((i * 7) % 10);
+        ctx.globalAlpha = 0.55 + ((i * 11) % 45) / 100;
+        ctx.beginPath();
+        ctx.arc(80 + Math.cos(a) * r, 80 + Math.sin(a) * r, rad, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    } else if (kind === 'chisel') {
+      ctx.save();
+      ctx.translate(80, 80);
+      ctx.rotate(-Math.PI / 6);
+      ctx.fillRect(-52, -16, 104, 32);
+      ctx.restore();
     }
-  }, [showTipCreator, brush.customTipDataUrl]);
+  };
+
+  // Initialize tip creator pad ONLY when toggled open (avoid clobbering active strokes on re-apply)
+  useEffect(() => {
+    if (!showTipCreator || !tipPadRef.current) return;
+    const c = tipPadRef.current;
+    const ctx = c.getContext('2d');
+    if (!ctx) return;
+    ctx.clearRect(0, 0, c.width, c.height);
+    if (brush.customTipDataUrl) {
+      const img = new Image();
+      img.onload = () => {
+        ctx.clearRect(0, 0, c.width, c.height);
+        ctx.drawImage(img, 0, 0, c.width, c.height);
+      };
+      img.src = brush.customTipDataUrl;
+    } else {
+      seedTipPad('star');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showTipCreator]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -423,27 +528,50 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
     lastPtRef.current = null;
   };
 
-  // Custom Tip Creator Pad Painting
+  // Custom Tip Creator Pad Painting (supports soft hardness, adjustable size, and 1×/4×/8× radial symmetry)
   const paintTipPad = (pt: { x: number; y: number }, prev?: { x: number; y: number }) => {
     const c = tipPadRef.current;
     if (!c) return;
     const ctx = c.getContext('2d');
     if (!ctx) return;
+    const r = Math.max(2, tipBrushSize / 2);
+    const hardRatio = Math.max(0.05, Math.min(0.99, tipBrushHardness / 100));
+    const drawSingleDab = (px: number, py: number) => {
+      if (hardRatio >= 0.92 || r <= 2.5) {
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(px, py, r, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        const grad = ctx.createRadialGradient(px, py, r * hardRatio, px, py, r);
+        grad.addColorStop(0, 'rgba(255,255,255,1)');
+        grad.addColorStop(1, 'rgba(255,255,255,0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(px, py, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    };
+
+    const p0 = prev ?? pt;
+    const dist = Math.hypot(pt.x - p0.x, pt.y - p0.y);
+    const step = Math.max(1.5, r * 0.35);
+    const steps = Math.max(1, Math.ceil(dist / step));
+
     ctx.save();
     ctx.globalCompositeOperation = tipPadEraser ? 'destination-out' : 'source-over';
-    ctx.strokeStyle = '#ffffff';
-    ctx.fillStyle = '#ffffff';
-    ctx.lineWidth = tipPadEraser ? 16 : 12;
-    ctx.lineCap = 'round';
-    if (prev) {
-      ctx.beginPath();
-      ctx.moveTo(prev.x, prev.y);
-      ctx.lineTo(pt.x, pt.y);
-      ctx.stroke();
-    } else {
-      ctx.beginPath();
-      ctx.arc(pt.x, pt.y, tipPadEraser ? 8 : 6, 0, Math.PI * 2);
-      ctx.fill();
+    for (let i = 0; i <= steps; i++) {
+      const t = steps === 0 ? 1 : i / steps;
+      const sx = p0.x + (pt.x - p0.x) * t;
+      const sy = p0.y + (pt.y - p0.y) * t;
+      const dx = sx - 80;
+      const dy = sy - 80;
+      for (let s = 0; s < tipSymmetry; s++) {
+        const ang = (s * Math.PI * 2) / tipSymmetry;
+        const cos = Math.cos(ang);
+        const sin = Math.sin(ang);
+        drawSingleDab(80 + dx * cos - dy * sin, 80 + dx * sin + dy * cos);
+      }
     }
     ctx.restore();
   };
@@ -451,10 +579,28 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
   const applyCustomTipFromPad = () => {
     const c = tipPadRef.current;
     if (!c) return;
+    // Check if canvas has any non-transparent pixel so applying an empty pad warns cleanly
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    if (ctx) {
+      const id = ctx.getImageData(0, 0, c.width, c.height).data;
+      let hasInk = false;
+      for (let i = 3; i < id.length; i += 4) {
+        if (id[i] > 8) {
+          hasInk = true;
+          break;
+        }
+      }
+      if (!hasInk) {
+        onNotify('Draw a white shape or pick a seed before applying the custom tip');
+        return;
+      }
+    }
     const dataUrl = c.toDataURL('image/png');
+    registerCustomTipCanvas(dataUrl, c);
     onChangeBrush({ tipShape: 'custom', customTipDataUrl: dataUrl });
     setHasPaintedPad(false);
-    onNotify('Applied custom drawn brush tip stamp');
+    setTipPreviewTick((t) => t + 1);
+    onNotify('Applied custom brush tip stamp');
   };
 
   const handleTipFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -490,6 +636,7 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
           ctx.putImageData(id, 0, 0);
         }
         const url = tmp.toDataURL('image/png');
+        registerCustomTipCanvas(url, tmp);
         if (tipPadRef.current) {
           const pCtx = tipPadRef.current.getContext('2d');
           pCtx?.clearRect(0, 0, 160, 160);
@@ -497,6 +644,7 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
         }
         onChangeBrush({ tipShape: 'custom', customTipDataUrl: url });
         setHasPaintedPad(false);
+        setTipPreviewTick((t) => t + 1);
         onNotify(`Loaded "${file.name}" as custom brush tip`);
       };
       img.src = String(reader.result);
@@ -811,7 +959,7 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
                   />
                 ))}
               </div>
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1.5 flex-wrap">
                 <button
                   type="button"
                   onClick={() => resetScratchpad(true)}
@@ -820,13 +968,26 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
                 >
                   <Droplets className="w-3 h-3 text-[var(--ps-accent-bright)]" /> Wet Mix Test
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setDarkPad((d) => !d)}
-                  className="px-2 py-1 rounded bg-[var(--ps-bg-control)] hover:bg-[var(--ps-bg-control-hover)] text-[10.5px] cursor-pointer whitespace-nowrap"
+                <select
+                  aria-label="Test pad paper surface"
+                  value={padSurface}
+                  onChange={(e) => {
+                    const next = e.target.value as PadSurfaceId;
+                    setPadSurface(next);
+                    if (next === 'dark-charcoal' && padColor.toLowerCase() === '#18181b') {
+                      setPadColor('#ffffff');
+                    } else if (next !== 'dark-charcoal' && isLightHex(padColor)) {
+                      setPadColor('#18181b');
+                    }
+                  }}
+                  className="px-2 py-1 rounded bg-[var(--ps-bg-control)] border border-[var(--ps-border-subtle)] text-[10.5px] cursor-pointer"
                 >
-                  {darkPad ? 'Light Paper' : 'Dark Paper'}
-                </button>
+                  {PAD_SURFACE_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
                 <button
                   type="button"
                   onClick={() => setShowTipCreator((v) => !v)}
@@ -851,7 +1012,7 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
 
             {/* Interactive Canvas Scratchpad */}
             <div className="flex-1 p-4 flex flex-col gap-3 min-h-0 overflow-y-auto">
-              <div className="relative flex-1 min-h-[260px] rounded-lg overflow-hidden border border-[var(--ps-border)] shadow-inner">
+              <div className="relative flex-1 min-h-[260px] rounded-lg overflow-hidden border border-[var(--ps-border)] shadow-inner bg-white">
                 <canvas
                   ref={scratchpadRef}
                   width={560}
@@ -860,55 +1021,119 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
                   onPointerMove={handlePadPointerMove}
                   onPointerUp={handlePadPointerUp}
                   onPointerCancel={handlePadPointerUp}
-                  className="w-full h-full object-contain touch-none cursor-crosshair bg-[#16191f]"
+                  className={`w-full h-full object-contain touch-none cursor-crosshair ${
+                    darkPad ? 'bg-[#16191f]' : 'bg-[#fbf8f1]'
+                  }`}
                 />
                 {!hasPaintedPad && (
-                  <div className="absolute bottom-3 left-1/2 -translate-x-1/2 px-3 py-1 rounded bg-black/55 text-[10.5px] text-white/80 pointer-events-none whitespace-nowrap">
-                    Draw anywhere on this pad to test stroke physics, paper tooth &amp; wet paint mixing
+                  <div
+                    className={`absolute bottom-3 left-1/2 -translate-x-1/2 px-3 py-1 rounded text-[10.5px] pointer-events-none whitespace-nowrap ${
+                      darkPad
+                        ? 'bg-black/55 text-white/80'
+                        : 'bg-white/85 text-zinc-700 border border-zinc-300/70 shadow-sm'
+                    }`}
+                  >
+                    Draw anywhere on this {PAD_SURFACE_OPTIONS.find((p) => p.id === padSurface)?.label} pad to test texture &amp; wet mixing
                   </div>
                 )}
               </div>
 
               {/* Optional Custom Brush Tip Creator Drawer */}
               {showTipCreator && (
-                <div className="p-3 rounded-lg bg-[var(--ps-bg-panel)] border border-[var(--ps-border)] flex items-center gap-4 shrink-0">
-                  <canvas
-                    ref={tipPadRef}
-                    width={160}
-                    height={160}
-                    onPointerDown={(e) => {
-                      const rect = e.currentTarget.getBoundingClientRect();
-                      const pt = {
-                        x: ((e.clientX - rect.left) / rect.width) * 160,
-                        y: ((e.clientY - rect.top) / rect.height) * 160,
-                      };
-                      tipDrawingRef.current = true;
-                      tipLastPtRef.current = pt;
-                      e.currentTarget.setPointerCapture(e.pointerId);
-                      paintTipPad(pt);
-                    }}
-                    onPointerMove={(e) => {
-                      if (!tipDrawingRef.current) return;
-                      const rect = e.currentTarget.getBoundingClientRect();
-                      const pt = {
-                        x: ((e.clientX - rect.left) / rect.width) * 160,
-                        y: ((e.clientY - rect.top) / rect.height) * 160,
-                      };
-                      paintTipPad(pt, tipLastPtRef.current || undefined);
-                      tipLastPtRef.current = pt;
-                    }}
-                    onPointerUp={() => {
-                      tipDrawingRef.current = false;
-                      tipLastPtRef.current = null;
-                    }}
-                    className="w-[120px] h-[120px] rounded border border-[var(--ps-border-subtle)] bg-[#0f1116] cursor-crosshair shrink-0 touch-none"
-                  />
+                <div className="p-3 rounded-lg bg-[var(--ps-bg-panel)] border border-[var(--ps-border)] flex items-start gap-4 shrink-0">
+                  <div className="relative shrink-0 rounded border border-[var(--ps-border-subtle)] overflow-hidden bg-[repeating-conic-gradient(#1b1f27_0%_25%,#12151c_0%_50%)_50%_/_12px_12px]">
+                    <canvas
+                      ref={tipPadRef}
+                      width={160}
+                      height={160}
+                      onPointerDown={(e) => {
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        const pt = {
+                          x: ((e.clientX - rect.left) / rect.width) * 160,
+                          y: ((e.clientY - rect.top) / rect.height) * 160,
+                        };
+                        tipDrawingRef.current = true;
+                        tipLastPtRef.current = pt;
+                        e.currentTarget.setPointerCapture(e.pointerId);
+                        paintTipPad(pt);
+                      }}
+                      onPointerMove={(e) => {
+                        if (!tipDrawingRef.current) return;
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        const pt = {
+                          x: ((e.clientX - rect.left) / rect.width) * 160,
+                          y: ((e.clientY - rect.top) / rect.height) * 160,
+                        };
+                        paintTipPad(pt, tipLastPtRef.current || undefined);
+                        tipLastPtRef.current = pt;
+                      }}
+                      onPointerUp={() => {
+                        tipDrawingRef.current = false;
+                        tipLastPtRef.current = null;
+                      }}
+                      onPointerCancel={() => {
+                        tipDrawingRef.current = false;
+                        tipLastPtRef.current = null;
+                      }}
+                      className="w-[128px] h-[128px] block cursor-crosshair touch-none"
+                    />
+                    {tipSymmetry > 1 && (
+                      <div className="pointer-events-none absolute inset-0 border border-dashed border-sky-400/25 flex items-center justify-center">
+                        <div className="w-1.5 h-1.5 rounded-full bg-sky-400/60" />
+                      </div>
+                    )}
+                  </div>
                   <div className="flex-1 min-w-0 space-y-2">
-                    <div>
-                      <h3 className="text-[12px] font-semibold">Custom Brush Tip Stamp Creator</h3>
-                      <p className="text-[10.5px] text-[var(--ps-text-muted)]">
-                        Paint a white silhouette on the pad or upload any grayscale/PNG alpha stamp.
-                      </p>
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div>
+                        <h3 className="text-[12px] font-semibold">Custom Brush Tip Stamp Creator</h3>
+                        <p className="text-[10.5px] text-[var(--ps-text-muted)]">
+                          Paint white silhouette shapes or upload a PNG/grayscale tip stamp, then apply.
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1 bg-[var(--ps-bg-app)] p-0.5 rounded border border-[var(--ps-border-subtle)]">
+                        {([1, 4, 8] as const).map((sym) => (
+                          <button
+                            key={sym}
+                            type="button"
+                            onClick={() => setTipSymmetry(sym)}
+                            title={`${sym}× radial symmetry`}
+                            className={`px-1.5 py-0.5 rounded text-[10px] cursor-pointer ${
+                              tipSymmetry === sym
+                                ? 'bg-[var(--ps-accent)] text-white font-semibold'
+                                : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                            }`}
+                          >
+                            {sym}×
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-3">
+                      <label className="flex items-center gap-2 text-[10.5px] text-[var(--ps-text-muted)]">
+                        <span className="shrink-0">Tip Brush</span>
+                        <input
+                          type="range"
+                          min={4}
+                          max={36}
+                          value={tipBrushSize}
+                          onChange={(e) => setTipBrushSize(Number(e.target.value))}
+                          className="w-full ps-slider"
+                        />
+                        <span className="font-mono-num w-6 text-right text-[var(--ps-text)]">{tipBrushSize}</span>
+                      </label>
+                      <label className="flex items-center gap-2 text-[10.5px] text-[var(--ps-text-muted)]">
+                        <span className="shrink-0">Hardness</span>
+                        <input
+                          type="range"
+                          min={10}
+                          max={100}
+                          value={tipBrushHardness}
+                          onChange={(e) => setTipBrushHardness(Number(e.target.value))}
+                          className="w-full ps-slider"
+                        />
+                        <span className="font-mono-num w-8 text-right text-[var(--ps-text)]">{tipBrushHardness}%</span>
+                      </label>
                     </div>
                     <div className="flex flex-wrap gap-1.5">
                       <button
@@ -922,13 +1147,31 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={() => {
-                          const c = tipPadRef.current;
-                          c?.getContext('2d')?.clearRect(0, 0, 160, 160);
-                        }}
+                        onClick={() => seedTipPad('star')}
                         className="px-2 py-1 rounded bg-[var(--ps-bg-control)] hover:bg-[var(--ps-bg-control-hover)] text-[10.5px] cursor-pointer"
                       >
-                        Clear Pad
+                        Star
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => seedTipPad('spatter')}
+                        className="px-2 py-1 rounded bg-[var(--ps-bg-control)] hover:bg-[var(--ps-bg-control-hover)] text-[10.5px] cursor-pointer"
+                      >
+                        Spatter
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => seedTipPad('chisel')}
+                        className="px-2 py-1 rounded bg-[var(--ps-bg-control)] hover:bg-[var(--ps-bg-control-hover)] text-[10.5px] cursor-pointer"
+                      >
+                        Chisel
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => seedTipPad('clear')}
+                        className="px-2 py-1 rounded bg-[var(--ps-bg-control)] hover:bg-[var(--ps-bg-control-hover)] text-[10.5px] cursor-pointer"
+                      >
+                        Clear
                       </button>
                       <button
                         type="button"
@@ -940,7 +1183,7 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
                       <button
                         type="button"
                         onClick={applyCustomTipFromPad}
-                        className="px-2.5 py-1 rounded bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-white text-[10.5px] font-semibold cursor-pointer"
+                        className="px-2.5 py-1 rounded bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-hover)] text-white text-[10.5px] font-semibold cursor-pointer ml-auto"
                       >
                         Use as Brush Tip
                       </button>

@@ -73,12 +73,19 @@ const SYMMETRY_SHORT: Record<SymmetryMode, string> = {
   snowflake: '12×',
 };
 
-const BRUSH_CAT_FILTERS: Array<{ id: 'All' | BrushCategory; short: string }> = [
+const BRUSH_CAT_FILTERS: Array<{ id: 'All' | 'Procreate' | BrushCategory; short: string }> = [
   { id: 'All', short: 'All' },
-  { id: 'Inking', short: 'Ink' },
+  { id: 'Procreate', short: 'Procreate' },
   { id: 'Sketch', short: 'Sketch' },
+  { id: 'Inking', short: 'Ink' },
+  { id: 'Calligraphy', short: 'Callig' },
   { id: 'Oil & Wet', short: 'Oil' },
+  { id: 'Artistic', short: 'Art' },
+  { id: 'Airbrushing', short: 'Air' },
   { id: 'Watercolor', short: 'WC' },
+  { id: 'Charcoal', short: 'Charc' },
+  { id: 'Luminance', short: 'Glow' },
+  { id: 'Organic', short: 'Org' },
   { id: 'FX & Texture', short: 'FX' },
 ];
 
@@ -106,7 +113,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
   onClose,
 }) => {
   const ref = useRef<HTMLDivElement>(null);
-  const [brushCat, setBrushCat] = useState<'All' | BrushCategory>('All');
+  const [brushCat, setBrushCat] = useState<'All' | 'Procreate' | BrushCategory>('All');
 
   useEffect(() => {
     if (!menu) return;
@@ -128,14 +135,19 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
 
   const orderedPresets = useMemo(() => {
     const isFeatured = (id: string) =>
-      id.startsWith('corel-') || id.startsWith('rebelle-') || id.startsWith('krita-');
+      id.startsWith('procreate-') || id.startsWith('corel-') || id.startsWith('rebelle-') || id.startsWith('krita-');
     const featured = BRUSH_PRESETS.filter((p) => isFeatured(p.id));
     const rest = BRUSH_PRESETS.filter((p) => !isFeatured(p.id));
     return [...customBrushes, ...featured, ...rest];
   }, [customBrushes]);
 
   const filteredPresets = useMemo(
-    () => (brushCat === 'All' ? orderedPresets : orderedPresets.filter((p) => p.category === brushCat)),
+    () =>
+      brushCat === 'All'
+        ? orderedPresets
+        : brushCat === 'Procreate'
+          ? orderedPresets.filter((p) => p.id.startsWith('procreate-'))
+          : orderedPresets.filter((p) => p.category === brushCat),
     [orderedPresets, brushCat],
   );
 

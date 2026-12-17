@@ -1,5 +1,6 @@
 import type {
   BitDepth,
+  CanvasPaperPresetId,
   ColorMode,
   ColorProfile,
   DocumentBackgroundType,
@@ -17,6 +18,7 @@ export interface DocumentPreset {
   dpi: number;
   colorMode?: ColorMode;
   bg?: DocumentBackgroundType;
+  paperPreset?: CanvasPaperPresetId;
 }
 
 export const DOCUMENT_UNIT_LABELS: Record<DocumentUnit, string> = {
@@ -163,5 +165,6 @@ export interface NewDocumentSpec {
   colorMode?: ColorMode;
   bitDepth?: BitDepth;
   colorProfile?: ColorProfile;
+  paperPreset?: CanvasPaperPresetId;
   templateUrl?: string;
 }

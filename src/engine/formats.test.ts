@@ -27,6 +27,7 @@ import {
   sanitizeWorkspaceLayout,
 } from './workspaceLayout';
 import { computeColorHarmonies, hexToRgb, rgbToHsl } from './color';
+import { resolveDropZoneFromGeometry, resolveDroppedFileAction } from './layerImport';
 import type { SerializedProject } from '../types/editor';
 
 function makeSamplePixels(width: number, height: number): Uint8ClampedArray {
@@ -195,11 +196,11 @@ test('SHOAL archive serialization round-trips project metadata and rejects inval
 
   assert.equal(parseShoalArchive('not valid json'), null);
   assert.equal(parseShoalArchive(JSON.stringify({ width: 100, height: 100, layers: [] })), null);
-  assert.equal(EXPORT_FORMAT_META.length, 12);
+  assert.equal(EXPORT_FORMAT_META.length, 18);
 });
 
 test('Workspace layout engine supports drag reorder, arrow move, side swap, hide, sanitize & reset', () => {
-  assert.equal(WORKSPACE_PRESETS.length, 5);
+  assert.equal(WORKSPACE_PRESETS.length, 6);
 
   const reordered = reorderDockSection(
     ['navigator-color', 'inspector-brush', 'layers-history'],
@@ -254,4 +255,94 @@ test('Color harmony generator produces accurate complementary, analogous, triadi
   const compRgb = hexToRgb(harmonies.complementary[1]);
   const compHsl = rgbToHsl(compRgb.r, compRgb.g, compRgb.b);
   assert.equal(compHsl.h, 180);
+});
+
+test('resolveDropZoneFromGeometry routes empty workspace drops to new tabs and inside-artboard drops to layer placement', () => {
+  const artboardRect = { left: 200, top: 120, right: 800, bottom: 620, width: 600, height: 500 };
+
+  assert.equal(
+    resolveDropZoneFromGeometry({
+      hasActiveDocument: false,
+      clientX: 400,
+      clientY: 300,
+      artboardRect: null,
+    }),
+    'open-document',
+  );
+
+  assert.equal(
+    resolveDropZoneFromGeometry({
+      hasActiveDocument: true,
+      clientX: 400,
+      clientY: 300,
+      artboardRect,
+      onTabStrip: true,
+    }),
+    'open-document',
+  );
+
+  assert.equal(
+    resolveDropZoneFromGeometry({
+      hasActiveDocument: true,
+      clientX: 400,
+      clientY: 300,
+      artboardRect,
+      altKey: true,
+    }),
+    'open-document',
+  );
+
+  // Outside left, right, top, bottom blank empty space around the artboard
+  assert.equal(
+    resolveDropZoneFromGeometry({
+      hasActiveDocument: true,
+      clientX: 100,
+      clientY: 300,
+      artboardRect,
+    }),
+    'open-document',
+  );
+  assert.equal(
+    resolveDropZoneFromGeometry({
+      hasActiveDocument: true,
+      clientX: 900,
+      clientY: 300,
+      artboardRect,
+    }),
+    'open-document',
+  );
+  assert.equal(
+    resolveDropZoneFromGeometry({
+      hasActiveDocument: true,
+      clientX: 400,
+      clientY: 80,
+      artboardRect,
+    }),
+    'open-document',
+  );
+  assert.equal(
+    resolveDropZoneFromGeometry({
+      hasActiveDocument: true,
+      clientX: 400,
+      clientY: 700,
+      artboardRect,
+    }),
+    'open-document',
+  );
+
+  // Inside active document artboard places as layer
+  assert.equal(
+    resolveDropZoneFromGeometry({
+      hasActiveDocument: true,
+      clientX: 500,
+      clientY: 350,
+      artboardRect,
+    }),
+    'place-layer',
+  );
+
+  assert.equal(resolveDroppedFileAction('photo.png', 'open-document', 'place-layer'), 'open-document');
+  assert.equal(resolveDroppedFileAction('vector.svg', 'open-document', 'place-layer'), 'open-document');
+  assert.equal(resolveDroppedFileAction('photo.png', 'place-layer', 'open-document'), 'place-layer');
+  assert.equal(resolveDroppedFileAction('set.abr', 'place-layer', 'place-layer'), 'import-brushes');
 });

@@ -12,6 +12,7 @@ import {
   Grid,
   Layers,
   Maximize2,
+  MessageSquare,
   Minus,
   Move,
   Paintbrush,
@@ -21,6 +22,7 @@ import {
   RotateCw,
   Ruler,
   Scissors,
+  Send,
   Sliders,
   Sparkles,
   SquareDashed,
@@ -30,11 +32,17 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  AnimationState,
   BrushSettings,
+  CanvasPaperSettings,
+  CollabChatMessage,
   CollaboratorPresence,
+  CursorOptions,
   CursorStyle,
   FreeTransformState,
   Layer,
+  PerspectiveGridState,
+  SafeFrameGuide,
   SelectionRegion,
   SpongeMode,
   SymmetryMode,
@@ -46,12 +54,22 @@ import type {
 import type { ChannelVisibility, DirtyRect } from '../engine/compositor';
 import { cloneCanvas, compositeDocument } from '../engine/compositor';
 import {
+  createDefaultCorners,
+  createDefaultMeshPoints,
+  evaluateBezierPatch,
+} from '../engine/warpMesh';
+import {
+  diagnoseSettingConflict,
+  type SettingConflictFeedback,
+} from '../engine/collabSync';
+import {
   applyPressureGamma,
   captureStrokeSampleBuffer,
   computePulledStringPoint,
   createWetMixReservoir,
   drawBrushDab,
   drawBrushSegment,
+  getBrushCursorStampCanvas,
 } from '../engine/brush';
 import type { BrushMode, StrokeSampleBuffer, WetMixReservoir } from '../engine/brush';
 import { hexToRgb, rgbToHex, GRADIENT_PRESETS } from '../engine/color';
@@ -61,7 +79,8 @@ import { computeStylusDynamics, shouldRejectPalm } from '../engine/tablet';
 import type { TabletSettings } from '../engine/tablet';
 import {
   computeLiveBrushCursorGeometry,
-  drawBrushCursorOverlay,
+  drawPixelLoupeOverlay,
+  drawScreenSpaceBrushCursor,
   isBrushCursorTool,
   type HoverStylusState,
 } from '../engine/cursorPreview';
@@ -73,7 +92,7 @@ import {
   type AdaptivePerformanceBudget,
 } from '../engine/gpuEngine';
 import type { GpuBackendPreference, MobilePerformanceMode } from '../engine/layerImport';
-import { findOpaqueContentBounds } from '../engine/layerImport';
+import { findOpaqueContentBounds, resolveDropZoneFromGeometry } from '../engine/layerImport';
 import {
   applyQuickSelectBrushDab,
   createMagicWandMaskSelection,
@@ -83,6 +102,17 @@ import {
 import { computeCompositionOverlayLines, type CompositionGuideType } from '../engine/studioProFeatures';
 import { computeRulerMeasurement } from '../engine/proFilters';
 import { clampFloatRect, type DocumentWindowState, type FloatWindowRect } from '../engine/documentTabs';
+import type { ProofMode } from '../types/editor';
+import {
+  applyColorReplaceDab,
+  applyPatchSeamlessTransfer,
+  applyRedEyeRemoval,
+} from '../engine/studioSuite20';
+import { createDefaultCanvasPaperSettings, setActiveDocumentPaper } from '../engine/paperTextures';
+import { applyBackgroundEraserDab, snapPointToStrongestEdge } from '../engine/studioSuiteNext20';
+import { recognizeQuickShape } from '../engine/procreateFeatures';
+import { computeSafeFrameRects, computeSeamlessTileOffsets } from '../engine/studioSuiteApex20';
+import type { McpVirtualCursorState } from '../engine/mcpProtocol';
 
 export interface CanvasGuide {
   id: string;
@@ -113,6 +143,9 @@ interface CanvasViewportProps {
   bgColor: string;
   brush: BrushSettings;
   cursorStyle: CursorStyle;
+  cursorOptions?: CursorOptions;
+  tilePreviewMode?: boolean;
+  safeFrameGuide?: SafeFrameGuide;
   spongeMode: SpongeMode;
   tabletSettings: TabletSettings;
   symmetry: SymmetryMode;
@@ -177,7 +210,9 @@ interface CanvasViewportProps {
   onStylusTelemetry: (info: { active: boolean; pressure: number; tiltX: number; tiltY: number; pointerType: string }) => void;
   onCanvasContextMenu: (e: React.MouseEvent, docPt: { x: number; y: number }) => void;
   onNotify: (msg: string) => void;
-  onCursorMove: (x: number, y: number) => void;
+  onCursorMove: (x: number, y: number, isDrawing?: boolean, brushSize?: number) => void;
+  onCursorLeave?: () => void;
+  hiddenOwnerIds?: ReadonlySet<string> | null;
   onDisplayCanvasReady: (canvas: HTMLCanvasElement) => void;
   hideDesktopChrome?: boolean;
   onUndo?: () => void;
@@ -228,6 +263,53 @@ interface CanvasViewportProps {
   onRestoreDocTab?: (id: string) => void;
   onCloseDocTab?: (id: string) => void;
   onUpdateDocFloatRect?: (id: string, rect: FloatWindowRect) => void;
+  // Soft Proofing, Quick Mask, History Brush & Before/After Split View
+  proofMode?: ProofMode;
+  quickMaskActive?: boolean;
+  quickMaskCanvas?: HTMLCanvasElement | null;
+  historyBrushCanvas?: HTMLCanvasElement | null;
+  beforeAfterSplit?: boolean;
+  beforeAfterDataUrl?: string | null;
+  onCloseBeforeAfter?: () => void;
+  // Physical Paper Surface, Perspective Grid, QuickShape, Background Eraser & Measure Straighten
+  canvasPaper?: CanvasPaperSettings;
+  perspectiveGrid?: PerspectiveGridState;
+  onChangePerspectiveGrid?: (patch: Partial<PerspectiveGridState>) => void;
+  quickShapeEnabled?: boolean;
+  bgEraserProtectFg?: boolean;
+  pixelLoupeEnabled?: boolean;
+  onMeasureLineChange?: (line: { x1: number; y1: number; x2: number; y2: number } | null) => void;
+  // Screen-share-grade collaboration & Ctrl+move brush resize
+  currentUserId?: string;
+  chatMessages?: CollabChatMessage[];
+  onSendChat?: (text: string) => void;
+  onChangeBrush?: (patch: Partial<BrushSettings>) => void;
+  onLiveStrokeChunk?: (payload: {
+    layerId: string;
+    isMask?: boolean;
+    tool: ToolId;
+    color: string;
+    brush: BrushSettings;
+    points: Array<{ x: number; y: number; pressure?: number }>;
+  }) => void;
+  onLayerPixelDelta?: (payload: {
+    layerId: string;
+    isMask?: boolean;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    dataUrl: string;
+  }) => void;
+  animation?: AnimationState | null;
+  rigOverlayNode?: React.ReactNode;
+  onSettingConflict?: (conflict: SettingConflictFeedback) => void;
+  onActiveStrokeLayerChange?: (layerId: string | null) => void;
+  mcpVirtualCursor?: McpVirtualCursorState | null;
+  canvasBgColor?: string;
+  canvasBgVisible?: boolean;
+  twoFingerUndo?: boolean;
+  threeFingerRedo?: boolean;
 }
 
 function getSymmetryTransforms(
@@ -296,6 +378,9 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
   bgColor,
   brush,
   cursorStyle,
+  cursorOptions,
+  tilePreviewMode = false,
+  safeFrameGuide = 'none',
   spongeMode,
   tabletSettings,
   symmetry,
@@ -361,6 +446,8 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
   onCanvasContextMenu,
   onNotify,
   onCursorMove,
+  onCursorLeave,
+  hiddenOwnerIds = null,
   onDisplayCanvasReady,
   hideDesktopChrome = false,
   onUndo,
@@ -410,22 +497,67 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
   onRestoreDocTab,
   onCloseDocTab,
   onUpdateDocFloatRect,
+  proofMode = 'none',
+  quickMaskActive = false,
+  quickMaskCanvas = null,
+  historyBrushCanvas = null,
+  beforeAfterSplit = false,
+  beforeAfterDataUrl = null,
+  onCloseBeforeAfter,
+  canvasPaper,
+  perspectiveGrid,
+  onChangePerspectiveGrid,
+  quickShapeEnabled = false,
+  bgEraserProtectFg = true,
+  pixelLoupeEnabled = false,
+  onMeasureLineChange,
+  currentUserId,
+  chatMessages = [],
+  onSendChat,
+  onChangeBrush,
+  onLiveStrokeChunk,
+  onLayerPixelDelta,
+  animation = null,
+  rigOverlayNode,
+  onSettingConflict,
+  onActiveStrokeLayerChange,
+  mcpVirtualCursor = null,
+  canvasBgColor = '#ffffff',
+  canvasBgVisible = true,
+  twoFingerUndo = true,
+  threeFingerRedo = true,
 }) => {
   const workspaceStageRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const artboardRef = useRef<HTMLDivElement>(null);
   const displayCanvasRef = useRef<HTMLCanvasElement>(null);
+  const tileCanvasRef = useRef<HTMLCanvasElement>(null);
   const gpuCanvasRef = useRef<HTMLCanvasElement>(null);
   const overlayCanvasRef = useRef<HTMLCanvasElement>(null);
+  const cursorCanvasRef = useRef<HTMLCanvasElement>(null);
   const topRulerRef = useRef<HTMLCanvasElement>(null);
   const leftRulerRef = useRef<HTMLCanvasElement>(null);
+  const topRulerTickRef = useRef<HTMLDivElement>(null);
+  const leftRulerTickRef = useRef<HTMLDivElement>(null);
   const coordReadoutRef = useRef<HTMLSpanElement>(null);
   const colorReadoutRef = useRef<HTMLSpanElement>(null);
   const colorSwatchRef = useRef<HTMLSpanElement>(null);
-  const lastColorSampleMsRef = useRef<number>(0);
+  const colorSampleTimerRef = useRef<number | null>(null);
+  const colorSampleCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const cursorVisibleRef = useRef<boolean>(false);
+  const rafRulersRef = useRef<number | null>(null);
   const liveTextAreaRef = useRef<HTMLTextAreaElement>(null);
+  const chatScrollRef = useRef<HTMLDivElement>(null);
 
   const [gpuActiveBackend, setGpuActiveBackend] = useState<ActiveGpuBackend>('canvas2d');
+  const [gpuPresentOk, setGpuPresentOk] = useState(false);
+  const [tabStripDragOver, setTabStripDragOver] = useState(false);
+  const [stageDragOver, setStageDragOver] = useState(false);
   const [spacePressed, setSpacePressed] = useState(false);
+  const [chatOpen, setChatOpen] = useState(false);
+  const [chatDraft, setChatDraft] = useState('');
+  const [unreadChatCount, setUnreadChatCount] = useState(0);
+  const prevChatLenRef = useRef(chatMessages.length);
   const [inlineTextPrompt, setInlineTextPrompt] = useState<{
     x: number;
     y: number;
@@ -436,8 +568,58 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
   const [measureLine, setMeasureLine] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
   const measureLineRef = useRef<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
   measureLineRef.current = measureLine;
+  // Patch Tool state (Phase 1: lasso outline; Phase 2: drag outline to donor texture)
+  const patchPolyRef = useRef<Array<{ x: number; y: number }>>([]);
+  const patchPhaseRef = useRef<'idle' | 'drawing' | 'ready' | 'dragging'>('idle');
+  const patchDragOriginRef = useRef<{ x: number; y: number } | null>(null);
+  const patchOffsetRef = useRef<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
+  // Color Replacement, Background Eraser, Magnetic Lasso, Perspective VP & QuickShape refs
+  const colorReplaceSampleRef = useRef<{ r: number; g: number; b: number } | null>(null);
+  const bgEraserSampleRef = useRef<{ r: number; g: number; b: number } | null>(null);
+  const magneticSourceRef = useRef<Uint8ClampedArray | null>(null);
+  const draggingVpRef = useRef<'vp1' | 'vp2' | 'vp3' | null>(null);
+  const quickShapeBackupRef = useRef<HTMLCanvasElement | null>(null);
+  const quickShapeTimerRef = useRef<number | null>(null);
+  const quickShapeSnappedRef = useRef<boolean>(false);
+  const specialBrushLastPtRef = useRef<{ x: number; y: number } | null>(null);
+  const [splitPosPct, setSplitPosPct] = useState(50);
   const [dragFileOver, setDragFileOver] = useState(false);
   const [dropZoneHover, setDropZoneHover] = useState<'place-layer' | 'open-document'>('place-layer');
+
+  useEffect(() => {
+    setActiveDocumentPaper(canvasPaper ?? createDefaultCanvasPaperSettings('smooth-studio'));
+  }, [canvasPaper]);
+
+  useEffect(() => {
+    onMeasureLineChange?.(measureLine);
+  }, [measureLine, onMeasureLineChange]);
+
+  // Track unread shared workspace chat messages and auto-scroll drawer
+  useEffect(() => {
+    if (chatMessages.length > prevChatLenRef.current) {
+      if (!chatOpen) {
+        setUnreadChatCount((c) => c + (chatMessages.length - prevChatLenRef.current));
+      } else {
+        window.requestAnimationFrame(() => {
+          if (chatScrollRef.current) {
+            chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight;
+          }
+        });
+      }
+    }
+    prevChatLenRef.current = chatMessages.length;
+  }, [chatMessages.length, chatOpen]);
+
+  useEffect(() => {
+    if (chatOpen) {
+      setUnreadChatCount(0);
+      window.requestAnimationFrame(() => {
+        if (chatScrollRef.current) {
+          chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight;
+        }
+      });
+    }
+  }, [chatOpen]);
 
   const startFloatingWindowDrag = (
     e: React.PointerEvent,
@@ -527,11 +709,60 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
   const strokeSampleBufRef = useRef<StrokeSampleBuffer | undefined>(undefined);
   const rafCompositeRef = useRef<number | null>(null);
   const pendingDirtyRectRef = useRef<DirtyRect | null>(null);
+  // Ctrl+move brush resize state & touch pinch-zoom anti-dot deferral/rollback
+  const brushRef = useRef(brush);
+  brushRef.current = brush;
+  const onChangeBrushRef = useRef(onChangeBrush);
+  onChangeBrushRef.current = onChangeBrush;
+  const ctrlKeyHeldRef = useRef(false);
+  const lastClientPtRef = useRef<{ x: number; y: number } | null>(null);
+  const ctrlBrushDragRef = useRef<{
+    startClientX: number;
+    startClientY: number;
+    startSize: number;
+    startHardness: number;
+    anchorDoc: { x: number; y: number };
+    dirtyShortcut: boolean;
+  } | null>(null);
+
+  type PointerDownSnap = {
+    pointerId: number;
+    pointerType: string;
+    clientX: number;
+    clientY: number;
+    button: number;
+    buttons: number;
+    pressure: number;
+    tiltX: number;
+    tiltY: number;
+    twist: number;
+    shiftKey: boolean;
+    altKey: boolean;
+    ctrlKey: boolean;
+    metaKey: boolean;
+  };
+  const touchDeferTimerRef = useRef<number | null>(null);
+  const touchDeferSnapshotRef = useRef<PointerDownSnap | null>(null);
+  const executePointerDownRef = useRef<(snap: PointerDownSnap) => void>(() => {});
+  const touchRollbackRef = useRef<{
+    canvas: HTMLCanvasElement;
+    backup: HTMLCanvasElement;
+    startedAt: number;
+  } | null>(null);
+
+  // Shared workspace differential sync buffers (live segments + dirty pixel deltas)
+  const streamPendingPtsRef = useRef<Array<{ x: number; y: number; pressure?: number }>>([]);
+  const lastStreamSentMsRef = useRef<number>(0);
+  const editDeltaBoundsRef = useRef<{ minX: number; minY: number; maxX: number; maxY: number } | null>(null);
+  const editDeltaLayerRef = useRef<{ layerId: string; isMask: boolean; canvas: HTMLCanvasElement } | null>(null);
+  const lastDeltaSentMsRef = useRef<number>(0);
+
   const activeTouchesRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const pinchStateRef = useRef<{
     startDist: number;
     startAngle: number;
     startZoom: number;
+    startRot: number;
     startCenter: { x: number; y: number };
     startPan: { x: number; y: number };
     ftInit?: FreeTransformState;
@@ -559,7 +790,12 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
       | 'scale-b'
       | 'scale-l'
       | 'scale-r'
-      | 'rotate';
+      | 'rotate'
+      | 'perspective-corner'
+      | 'perspective-move'
+      | 'mesh-point'
+      | 'mesh-move';
+    pinIndex?: number;
     startDoc: { x: number; y: number };
     init: FreeTransformState;
   } | null>(null);
@@ -624,11 +860,15 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
     }
   }, [activeTool, commitInlineText]);
 
+  const lastHandledTextTriggerNonceRef = useRef<number | null>(null);
+
   // External trigger (e.g., Properties "Edit on Canvas" or Layers Panel double-click on Text icon)
   useEffect(() => {
     if (!textEditTrigger) return;
+    if (lastHandledTextTriggerNonceRef.current === textEditTrigger.nonce) return;
     const target = layers.find((l) => l.id === textEditTrigger.layerId && l.type === 'text' && l.textData);
     if (!target || !target.textData) return;
+    lastHandledTextTriggerNonceRef.current = textEditTrigger.nonce;
     onSyncTextStyle?.(
       {
         fontFamily: target.textData.fontFamily,
@@ -638,6 +878,14 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
         align: target.textData.align,
         letterSpacing: target.textData.letterSpacing ?? 0,
         lineHeight: target.textData.lineHeight ?? 1.25,
+        warpStyle: target.textData.warpStyle ?? 'none',
+        warpBend: target.textData.warpBend ?? 35,
+        pathMode: target.textData.pathMode ?? 'none',
+        pathRadius: target.textData.pathRadius ?? 160,
+        pathOffset: target.textData.pathOffset ?? 0,
+        pathFlip: target.textData.pathFlip ?? false,
+        strokeColor: target.textData.strokeColor ?? '#000000',
+        strokeWidth: target.textData.strokeWidth ?? 0,
       },
       target.textData.color,
     );
@@ -659,11 +907,17 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
   channelsRef.current = channels;
   const grayscaleProofRef = useRef(grayscaleProof);
   grayscaleProofRef.current = grayscaleProof;
+  const mountedSurfaceKey = `${activeTabId === null ? 'empty' : activeTabId || 'single'}:${
+    !hideDesktopChrome && (docTabs || []).find((t) => t.id === activeTabId)?.windowState === 'floating' ? 'float' : 'dock'
+  }`;
 
-  // Initialize WebGPU -> WebGL2 -> Canvas2D hybrid display presenter
+  // Initialize WebGPU -> WebGL2 -> Canvas2D hybrid display presenter whenever surface mounts
   useEffect(() => {
     const gpuCanvas = gpuCanvasRef.current;
-    if (!gpuCanvas) return;
+    if (!gpuCanvas || activeTabId === null) {
+      setGpuPresentOk(false);
+      return;
+    }
     let cancelled = false;
     const presenter = new GpuDisplayPresenter(gpuCanvas);
     gpuPresenterRef.current = presenter;
@@ -674,8 +928,12 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
       }
       setGpuActiveBackend(backend);
       onGpuBackendReadyRef.current?.(backend);
-      if (backend !== 'canvas2d' && displayCanvasRef.current) {
-        presenter.present(displayCanvasRef.current, channelsRef.current, grayscaleProofRef.current);
+      const needsShader = !channelsRef.current.r || !channelsRef.current.g || !channelsRef.current.b || grayscaleProofRef.current;
+      if (backend !== 'canvas2d' && needsShader && displayCanvasRef.current) {
+        const ok = presenter.present(displayCanvasRef.current, channelsRef.current, grayscaleProofRef.current);
+        setGpuPresentOk(ok);
+      } else {
+        setGpuPresentOk(false);
       }
     });
     return () => {
@@ -685,7 +943,7 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
         gpuPresenterRef.current = null;
       }
     };
-  }, [gpuBackendPreference]);
+  }, [gpuBackendPreference, mountedSurfaceKey, activeTabId]);
 
   // Cache pixel-mask canvas & marching-ants contour whenever active selection changes
   useEffect(() => {
@@ -715,7 +973,7 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
     if (displayCanvasRef.current) {
       onDisplayCanvasReady(displayCanvasRef.current);
     }
-  }, [onDisplayCanvasReady]);
+  }, [onDisplayCanvasReady, mountedSurfaceKey]);
 
   // Measure viewport container for accurate Navigator proxy rectangle
   useEffect(() => {
@@ -729,7 +987,7 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
     const ro = new ResizeObserver(report);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [onViewportResize]);
+  }, [onViewportResize, mountedSurfaceKey]);
 
   // Clear pending polygonal lasso when switching tools
   useEffect(() => {
@@ -742,7 +1000,10 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
     (dirty?: DirtyRect) => {
       if (!displayCanvasRef.current) return;
       const t0 = performance.now();
-      const useGpuPost = gpuPresenterRef.current && gpuPresenterRef.current.getActiveBackend() !== 'canvas2d';
+      const needsGpuShader = !channels.r || !channels.g || !channels.b || grayscaleProof;
+      const useGpuPost =
+        needsGpuShader &&
+        Boolean(gpuPresenterRef.current && gpuPresenterRef.current.getActiveBackend() !== 'canvas2d');
       // When WebGPU/WebGL2 handles channel isolation & grayscale proof in shaders, skip CPU channel pixel loop!
       const compChannels = useGpuPost ? { r: true, g: true, b: true } : channels;
       compositeDocument(
@@ -754,24 +1015,291 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
         dirty,
         freeTransform,
         inlineTextPrompt?.editingLayerId ?? null,
+        proofMode,
+        canvasPaper,
+        animation,
+        hiddenOwnerIds,
       );
       if (useGpuPost && gpuPresenterRef.current) {
         const ok = gpuPresenterRef.current.present(displayCanvasRef.current, channels, grayscaleProof, dirty);
+        setGpuPresentOk(ok);
         if (!ok) {
           setGpuActiveBackend('canvas2d');
+        }
+      } else {
+        setGpuPresentOk(false);
+      }
+      if (tilePreviewMode && tileCanvasRef.current && displayCanvasRef.current) {
+        const tc = tileCanvasRef.current;
+        const tw = docWidth * 3;
+        const th = docHeight * 3;
+        if (tc.width !== tw || tc.height !== th) {
+          tc.width = tw;
+          tc.height = th;
+        }
+        const tctx = tc.getContext('2d');
+        if (tctx) {
+          tctx.clearRect(0, 0, tw, th);
+          const offsets = computeSeamlessTileOffsets(docWidth, docHeight);
+          for (const off of offsets) {
+            tctx.drawImage(displayCanvasRef.current, off.dx + docWidth, off.dy + docHeight);
+          }
         }
       }
       const elapsed = performance.now() - t0;
       lastCompositeMsRef.current = lastCompositeMsRef.current * 0.7 + elapsed * 0.3;
     },
-    [layers, docWidth, docHeight, channels, grayscaleProof, freeTransform, inlineTextPrompt?.editingLayerId],
+    [layers, docWidth, docHeight, channels, grayscaleProof, freeTransform, inlineTextPrompt?.editingLayerId, proofMode, canvasPaper, tilePreviewMode, animation, hiddenOwnerIds],
   );
 
-  // Re-composite full document on structural / layer / channel / proof changes
+  // Procreate ColorDrop event listener: allows dragging top-right color circle directly onto canvas to flood-fill!
+  useEffect(() => {
+    const onColorDrop = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ clientX: number; clientY: number; hex: string; tolerance?: number }>).detail;
+      if (!detail || !containerRef.current) return;
+      const rect = containerRef.current.getBoundingClientRect();
+      if (
+        detail.clientX < rect.left ||
+        detail.clientX > rect.right ||
+        detail.clientY < rect.top ||
+        detail.clientY > rect.bottom
+      ) {
+        return;
+      }
+      const target = layers.find((l) => l.id === activeLayerId);
+      if (!target || target.type !== 'raster' || target.locked) {
+        onNotify('ColorDrop requires an unlocked raster layer');
+        return;
+      }
+      const cx = rect.left + rect.width / 2 + pan.x;
+      const cy = rect.top + rect.height / 2 + pan.y;
+      let dx = detail.clientX - cx;
+      let dy = detail.clientY - cy;
+      if (viewFlipX) dx = -dx;
+      if (viewRotationDeg !== 0) {
+        const rad = (-viewRotationDeg * Math.PI) / 180;
+        const c = Math.cos(rad);
+        const s = Math.sin(rad);
+        const rx = dx * c - dy * s;
+        const ry = dx * s + dy * c;
+        dx = rx;
+        dy = ry;
+      }
+      const docX = dx / zoom + docWidth / 2;
+      const docY = dy / zoom + docHeight / 2;
+      const lx = Math.round(docX - target.x);
+      const ly = Math.round(docY - target.y);
+      if (lx < 0 || ly < 0 || lx >= target.canvas.width || ly >= target.canvas.height) return;
+      const ctx = target.canvas.getContext('2d', { willReadFrequently: true });
+      if (!ctx) return;
+      const rgb = hexToRgb(detail.hex);
+      const dropTol = detail.tolerance ?? Math.max(18, tolerance);
+      const refLayer = layers.find(
+        (l) => l.isReference && l.visible && l.type === 'raster' && l.id !== target.id,
+      );
+      if (refLayer) {
+        const refCtx = refLayer.canvas.getContext('2d', { willReadFrequently: true });
+        if (refCtx) {
+          const rw = refLayer.canvas.width;
+          const rh = refLayer.canvas.height;
+          const rx = Math.round(docX - refLayer.x);
+          const ry = Math.round(docY - refLayer.y);
+          if (rx >= 0 && ry >= 0 && rx < rw && ry < rh) {
+            const refImg = refCtx.getImageData(0, 0, rw, rh);
+            const seedIdx = (ry * rw + rx) * 4;
+            const sentinel = {
+              r: refImg.data[seedIdx] ^ 0x80,
+              g: refImg.data[seedIdx + 1] ^ 0x80,
+              b: refImg.data[seedIdx + 2] ^ 0x40,
+              a: refImg.data[seedIdx + 3] === 255 ? 254 : 255,
+            };
+            const maskCopy = new Uint8ClampedArray(refImg.data);
+            const res = floodFillPixels(maskCopy, rw, rh, rx, ry, sentinel, dropTol);
+            if (res.filledCount > 0) {
+              const targetImg = ctx.getImageData(0, 0, target.canvas.width, target.canvas.height);
+              const td = targetImg.data;
+              const tw = target.canvas.width;
+              const th = target.canvas.height;
+              const ox = Math.round(refLayer.x - target.x);
+              const oy = Math.round(refLayer.y - target.y);
+              for (let y = 0; y < rh; y++) {
+                const ty = y + oy;
+                if (ty < 0 || ty >= th) continue;
+                for (let x = 0; x < rw; x++) {
+                  const tx = x + ox;
+                  if (tx < 0 || tx >= tw) continue;
+                  const si = (y * rw + x) * 4;
+                  if (
+                    maskCopy[si] !== refImg.data[si] ||
+                    maskCopy[si + 1] !== refImg.data[si + 1] ||
+                    maskCopy[si + 2] !== refImg.data[si + 2] ||
+                    maskCopy[si + 3] !== refImg.data[si + 3]
+                  ) {
+                    const di = (ty * tw + tx) * 4;
+                    td[di] = rgb.r;
+                    td[di + 1] = rgb.g;
+                    td[di + 2] = rgb.b;
+                    td[di + 3] = 255;
+                  }
+                }
+              }
+              ctx.putImageData(targetImg, 0, 0);
+            }
+          }
+        }
+      } else {
+        const img = ctx.getImageData(0, 0, target.canvas.width, target.canvas.height);
+        floodFillPixels(
+          img.data,
+          target.canvas.width,
+          target.canvas.height,
+          lx,
+          ly,
+          { r: rgb.r, g: rgb.g, b: rgb.b, a: 255 },
+          dropTol,
+        );
+        ctx.putImageData(img, 0, 0);
+      }
+      presentFrame();
+      if (workspaceMode === 'shared' && onLayerPixelDelta) {
+        onLayerPixelDelta({
+          layerId: target.id,
+          x: 0,
+          y: 0,
+          width: target.canvas.width,
+          height: target.canvas.height,
+          dataUrl: target.canvas.toDataURL('image/png'),
+        });
+      }
+      onCommitRasterMutation(refLayer ? 'ColorDrop Fill (Reference)' : 'ColorDrop Fill');
+      onNotify(
+        refLayer
+          ? `ColorDrop filled using Reference "${refLayer.name}" (${detail.hex.toUpperCase()})`
+          : `ColorDrop filled with ${detail.hex.toUpperCase()}`,
+      );
+    };
+    window.addEventListener('shoal:colordrop', onColorDrop as EventListener);
+    window.addEventListener('shoal-colordrop', onColorDrop as EventListener);
+    return () => {
+      window.removeEventListener('shoal:colordrop', onColorDrop as EventListener);
+      window.removeEventListener('shoal-colordrop', onColorDrop as EventListener);
+    };
+  }, [layers, activeLayerId, pan, zoom, viewFlipX, viewRotationDeg, docWidth, docHeight, tolerance, presentFrame, onCommitRasterMutation, onNotify, workspaceMode, onLayerPixelDelta]);
+
+  // Re-composite full document on structural / layer / channel / proof / tab changes
   useEffect(() => {
     pendingDirtyRectRef.current = null;
     presentFrame();
-  }, [presentFrame, compositeTrigger, gpuActiveBackend]);
+  }, [presentFrame, compositeTrigger, gpuActiveBackend, mountedSurfaceKey]);
+
+  // Shared workspace dirty-region tracking & compressed crop emitter
+  const expandEditDeltaBounds = (
+    targetCanvas: HTMLCanvasElement,
+    layerId: string,
+    isMask: boolean,
+    localX: number,
+    localY: number,
+    radius: number,
+  ) => {
+    if (workspaceMode !== 'shared') return;
+    const pad = Math.ceil(radius + 6);
+    const x1 = Math.max(0, Math.floor(localX - pad));
+    const y1 = Math.max(0, Math.floor(localY - pad));
+    const x2 = Math.min(targetCanvas.width, Math.ceil(localX + pad));
+    const y2 = Math.min(targetCanvas.height, Math.ceil(localY + pad));
+    if (x2 <= x1 || y2 <= y1) return;
+    editDeltaLayerRef.current = { layerId, isMask, canvas: targetCanvas };
+    const prev = editDeltaBoundsRef.current;
+    if (!prev) {
+      editDeltaBoundsRef.current = { minX: x1, minY: y1, maxX: x2, maxY: y2 };
+    } else {
+      prev.minX = Math.min(prev.minX, x1);
+      prev.minY = Math.min(prev.minY, y1);
+      prev.maxX = Math.max(prev.maxX, x2);
+      prev.maxY = Math.max(prev.maxY, y2);
+    }
+  };
+
+  const emitCanvasPixelDeltaRect = (
+    targetCanvas: HTMLCanvasElement,
+    layerId: string,
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    isMask = false,
+  ) => {
+    if (workspaceMode !== 'shared' || !onLayerPixelDelta) return;
+    const cx = Math.max(0, Math.floor(x));
+    const cy = Math.max(0, Math.floor(y));
+    const cw = Math.min(targetCanvas.width - cx, Math.ceil(width));
+    const ch = Math.min(targetCanvas.height - cy, Math.ceil(height));
+    if (cw <= 0 || ch <= 0) return;
+    const tmp = document.createElement('canvas');
+    tmp.width = cw;
+    tmp.height = ch;
+    const tCtx = tmp.getContext('2d');
+    if (!tCtx) return;
+    tCtx.drawImage(targetCanvas, cx, cy, cw, ch, 0, 0, cw, ch);
+    onLayerPixelDelta({
+      layerId,
+      x: cx,
+      y: cy,
+      width: cw,
+      height: ch,
+      dataUrl: tmp.toDataURL('image/png'),
+      isMask,
+    });
+  };
+
+  const flushPendingPixelDelta = (force = false) => {
+    if (workspaceMode !== 'shared' || !onLayerPixelDelta) {
+      editDeltaBoundsRef.current = null;
+      return;
+    }
+    const now = performance.now();
+    if (!force && now - lastDeltaSentMsRef.current < 200) return;
+    const bounds = editDeltaBoundsRef.current;
+    const meta = editDeltaLayerRef.current;
+    if (!bounds || !meta) return;
+    lastDeltaSentMsRef.current = now;
+    editDeltaBoundsRef.current = null;
+    emitCanvasPixelDeltaRect(
+      meta.canvas,
+      meta.layerId,
+      bounds.minX,
+      bounds.minY,
+      bounds.maxX - bounds.minX,
+      bounds.maxY - bounds.minY,
+      meta.isMask,
+    );
+  };
+
+  const flushLiveStrokeStream = (force = false) => {
+    if (workspaceMode !== 'shared' || !onLiveStrokeChunk) {
+      streamPendingPtsRef.current = [];
+      return;
+    }
+    const pts = streamPendingPtsRef.current;
+    if (pts.length === 0) return;
+    const now = performance.now();
+    if (!force && now - lastStreamSentMsRef.current < 55) return;
+    if (!activeLayer) return;
+    lastStreamSentMsRef.current = now;
+    const batch = pts.splice(0, pts.length);
+    // Keep overlap with the last point so segments never show gaps across packets
+    if (!force && batch.length > 0) {
+      streamPendingPtsRef.current.push(batch[batch.length - 1]);
+    }
+    onLiveStrokeChunk({
+      layerId: activeLayer.id,
+      isMask: editingMask,
+      tool: activeTool,
+      color: editingMask ? '#ffffff' : fgColor,
+      brush: { ...brush },
+      points: batch,
+    });
+  };
 
   // Expand pending dirty rect in document space for scissored partial re-compositing
   const expandDirtyRect = (docX: number, docY: number, radius: number) => {
@@ -813,18 +1341,240 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
     });
   };
 
+  const scheduleRulerRender = () => {
+    // Fast CSS hairline tick update on rulers (zero full-canvas fillText redraws on pointermove!)
+    if (!showRulers || !containerRef.current) return;
+    const cur = cursorDocRef.current;
+    if (!cur) {
+      if (topRulerTickRef.current) topRulerTickRef.current.style.opacity = '0';
+      if (leftRulerTickRef.current) leftRulerTickRef.current.style.opacity = '0';
+      return;
+    }
+    const rect = containerRef.current.getBoundingClientRect();
+    const canvasOriginX = rect.width / 2 + pan.x - (docWidth * zoom) / 2;
+    const canvasOriginY = rect.height / 2 + pan.y - (docHeight * zoom) / 2;
+    if (topRulerTickRef.current) {
+      topRulerTickRef.current.style.opacity = '1';
+      topRulerTickRef.current.style.transform = `translate3d(${Math.round(canvasOriginX + cur.x * zoom)}px, 0, 0)`;
+    }
+    if (leftRulerTickRef.current) {
+      leftRulerTickRef.current.style.opacity = '1';
+      leftRulerTickRef.current.style.transform = `translate3d(0, ${Math.round(canvasOriginY + cur.y * zoom)}px, 0)`;
+    }
+  };
+
+  const clearLiveCursorCanvas = () => {
+    cursorVisibleRef.current = false;
+    const c = cursorCanvasRef.current;
+    if (!c) return;
+    const ctx = c.getContext('2d');
+    if (ctx) {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, c.width, c.height);
+    }
+  };
+
+  /**
+   * Synchronous, zero-React-re-render HiDPI Canvas cursor renderer.
+   * Draws exact rotated brush silhouette + high-contrast cardinal ticks + optional Ctrl+Move HUD + 4x Pixel Loupe
+   * directly onto a dedicated full-viewport canvas (eliminating Chromium 1x1 willChange GPU layer stalls).
+   */
+  const syncLiveCursorDOM = (
+    clientX: number,
+    clientY: number,
+    overrideBrush?: { size: number; hardness: number },
+  ) => {
+    const c = cursorCanvasRef.current;
+    const container = containerRef.current;
+    if (!c || !container) return;
+
+    const showBrush =
+      !freeTransform &&
+      !spacePressed &&
+      !eyedropperLiveRef.current &&
+      isBrushCursorTool(activeTool);
+    const showLoupe = Boolean(pixelLoupeEnabled && displayCanvasRef.current && cursorDocRef.current);
+
+    if (!showBrush && !showLoupe) {
+      clearLiveCursorCanvas();
+      return;
+    }
+
+    const rect = container.getBoundingClientRect();
+    const cw = Math.max(1, Math.round(rect.width));
+    const ch = Math.max(1, Math.round(rect.height));
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const targetW = Math.round(cw * dpr);
+    const targetH = Math.round(ch * dpr);
+    if (c.width !== targetW || c.height !== targetH) {
+      c.width = targetW;
+      c.height = targetH;
+    }
+
+    const ctx = c.getContext('2d');
+    if (!ctx) return;
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, cw, ch);
+
+    const ctrlHud = ctrlBrushDragRef.current;
+    const posX = ctrlHud ? ctrlHud.startClientX - rect.left : clientX - rect.left;
+    const posY = ctrlHud ? ctrlHud.startClientY - rect.top : clientY - rect.top;
+
+    // Hide if pointer moved outside viewport bounds (unless actively resizing with Ctrl)
+    if (!ctrlHud && (posX < -4 || posY < -4 || posX > cw + 4 || posY > ch + 4)) {
+      cursorVisibleRef.current = false;
+      return;
+    }
+
+    cursorVisibleRef.current = true;
+    c.dataset.cursorX = String(Math.round(posX));
+    c.dataset.cursorY = String(Math.round(posY));
+
+    if (showBrush) {
+      const activeBrush = overrideBrush
+        ? { ...brushRef.current, size: overrideBrush.size, hardness: overrideBrush.hardness }
+        : brushRef.current;
+      const geom = computeLiveBrushCursorGeometry(
+        activeBrush,
+        hoverStylusRef.current,
+        tabletSettings,
+        cursorHeadingDegRef.current,
+        activeTool,
+      );
+      c.dataset.cursorSize = String(Math.round(activeBrush.size));
+      c.dataset.cursorHardness = String(Math.round(activeBrush.hardness));
+      c.dataset.cursorStyle = cursorStyle;
+      const shouldComputeStamp =
+        cursorStyle === 'brush-tip-preview' || Boolean(cursorOptions?.showImprint);
+      const stampCanvas = shouldComputeStamp
+        ? getBrushCursorStampCanvas(activeBrush, fgColor, geom.isEraser)
+        : null;
+      c.dataset.hasStamp = stampCanvas ? '1' : '0';
+      drawScreenSpaceBrushCursor(
+        ctx,
+        posX,
+        posY,
+        zoom,
+        viewRotationDeg,
+        geom,
+        cursorStyle,
+        activeTool,
+        ctrlHud
+          ? { active: true, sizePx: activeBrush.size, hardnessPct: activeBrush.hardness }
+          : null,
+        stampCanvas,
+        cursorOptions,
+        { width: cw, height: ch },
+      );
+    }
+
+    if (showLoupe && displayCanvasRef.current && cursorDocRef.current && !ctrlHud) {
+      drawPixelLoupeOverlay(
+        ctx,
+        displayCanvasRef.current,
+        cursorDocRef.current.x,
+        cursorDocRef.current.y,
+        posX,
+        posY,
+        cw,
+        ch,
+      );
+    }
+  };
+
   useEffect(() => {
+    const rafId = rafRulersRef;
     return () => {
       if (rafCompositeRef.current !== null) window.cancelAnimationFrame(rafCompositeRef.current);
       if (rafOverlayRef.current !== null) window.cancelAnimationFrame(rafOverlayRef.current);
+      if (rafId.current !== null) window.cancelAnimationFrame(rafId.current);
+      if (touchDeferTimerRef.current !== null) window.clearTimeout(touchDeferTimerRef.current);
+      if (colorSampleTimerRef.current !== null) window.clearTimeout(colorSampleTimerRef.current);
     };
   }, []);
 
-  // Spacebar pan + Enter to close polygonal lasso
+  // Re-sync live cursor immediately when brush size, zoom, tool, cursor style, or loupe changes
+  useEffect(() => {
+    if (lastClientPtRef.current) {
+      syncLiveCursorDOM(lastClientPtRef.current.x, lastClientPtRef.current.y);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [brush.size, brush.hardness, brush.roundness, brush.angle, brush.tipShape, brush.eraserMode, brush.customTipDataUrl, fgColor, zoom, viewRotationDeg, activeTool, cursorStyle, cursorOptions, freeTransform, spacePressed, pixelLoupeEnabled]);
+
+  // Global window pointermove fallback so cursor NEVER freezes or misses entry after modal close / blur / hovering child overlays
+  useEffect(() => {
+    const onWinMove = (e: PointerEvent) => {
+      const container = containerRef.current;
+      if (!container) return;
+      const rect = container.getBoundingClientRect();
+      const inside =
+        e.clientX >= rect.left &&
+        e.clientX <= rect.right &&
+        e.clientY >= rect.top &&
+        e.clientY <= rect.bottom;
+      if (inside) {
+        lastClientPtRef.current = { x: e.clientX, y: e.clientY };
+        // Only draw here if event didn't directly hit container (e.g. hovered over floating bar or after window focus)
+        if (!cursorVisibleRef.current && !ctrlBrushDragRef.current) {
+          syncLiveCursorDOM(e.clientX, e.clientY);
+        }
+      } else if (cursorVisibleRef.current && !ctrlBrushDragRef.current && !isDrawingRef.current) {
+        clearLiveCursorCanvas();
+      }
+    };
+    window.addEventListener('pointermove', onWinMove, { passive: true });
+    return () => window.removeEventListener('pointermove', onWinMove);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTool, zoom, viewRotationDeg, cursorStyle, freeTransform, spacePressed, pixelLoupeEnabled]);
+
+  useEffect(() => {
+    scheduleOverlayRender();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [quickMaskActive, quickMaskCanvas]);
+
+  // Spacebar pan + Enter/Escape Polygonal Lasso + Ctrl+Move brush size/hardness scaler
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement) return;
       if (e.code === 'Space') setSpacePressed(true);
+      if (e.key === 'Control' && !e.repeat) {
+        ctrlKeyHeldRef.current = true;
+        if (
+          !isDrawingRef.current &&
+          !freeTransform &&
+          !inlineTextPromptRef.current &&
+          isBrushCursorTool(activeTool) &&
+          lastClientPtRef.current &&
+          cursorDocRef.current
+        ) {
+          ctrlBrushDragRef.current = {
+            startClientX: lastClientPtRef.current.x,
+            startClientY: lastClientPtRef.current.y,
+            startSize: brushRef.current.size,
+            startHardness: brushRef.current.hardness,
+            anchorDoc: { ...cursorDocRef.current },
+            dirtyShortcut: false,
+          };
+          syncLiveCursorDOM(lastClientPtRef.current.x, lastClientPtRef.current.y);
+        }
+      } else if ((e.ctrlKey || e.metaKey) && e.key !== 'Control' && ctrlBrushDragRef.current) {
+        // Cancel Ctrl+move brush resizing and restore prior values if user actually typed a Ctrl+key shortcut
+        const prev = ctrlBrushDragRef.current;
+        if (
+          brushRef.current.size !== prev.startSize ||
+          brushRef.current.hardness !== prev.startHardness
+        ) {
+          onChangeBrushRef.current?.({ size: prev.startSize, hardness: prev.startHardness });
+        }
+        ctrlBrushDragRef.current = null;
+        if (lastClientPtRef.current) {
+          syncLiveCursorDOM(lastClientPtRef.current.x, lastClientPtRef.current.y, {
+            size: prev.startSize,
+            hardness: prev.startHardness,
+          });
+        }
+      }
       if (e.key === 'Enter' && polyLassoPts.length >= 3) {
         onSelectionChange({ type: 'lasso', x: 0, y: 0, width: docWidth, height: docHeight, points: polyLassoPts });
         setPolyLassoPts([]);
@@ -835,14 +1585,30 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
     };
     const up = (e: KeyboardEvent) => {
       if (e.code === 'Space') setSpacePressed(false);
+      if (e.key === 'Control') {
+        ctrlKeyHeldRef.current = false;
+        ctrlBrushDragRef.current = null;
+        if (lastClientPtRef.current) {
+          syncLiveCursorDOM(lastClientPtRef.current.x, lastClientPtRef.current.y);
+        }
+      }
+    };
+    const onBlur = () => {
+      ctrlKeyHeldRef.current = false;
+      ctrlBrushDragRef.current = null;
+      setSpacePressed(false);
+      clearLiveCursorCanvas();
     };
     window.addEventListener('keydown', down);
     window.addEventListener('keyup', up);
+    window.addEventListener('blur', onBlur);
     return () => {
       window.removeEventListener('keydown', down);
       window.removeEventListener('keyup', up);
+      window.removeEventListener('blur', onBlur);
     };
-  }, [polyLassoPts, docWidth, docHeight, onSelectionChange]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [polyLassoPts, docWidth, docHeight, onSelectionChange, activeTool, freeTransform]);
 
   // Imperative Dynamic Photoshop Rulers (zero React re-renders on pointermove!)
   const drawRulers = () => {
@@ -1019,6 +1785,108 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
         }
         ctx.restore();
       }
+    }
+
+    // Broadcast / Social / Print Bleed Safe Frame Guides
+    if (safeFrameGuide && safeFrameGuide !== 'none') {
+      const rects = computeSafeFrameRects(docWidth, docHeight, safeFrameGuide);
+      if (rects.length > 0) {
+        ctx.save();
+        const fontPx = Math.max(9, Math.round(10 / Math.max(0.25, zoom)));
+        ctx.font = `600 ${fontPx}px "JetBrains Mono", monospace`;
+        for (const r of rects) {
+          ctx.strokeStyle = r.color;
+          ctx.lineWidth = 1.3 / zoom;
+          ctx.setLineDash(r.dashed ? [6 / zoom, 4 / zoom] : []);
+          ctx.strokeRect(r.x, r.y, r.width, r.height);
+          ctx.setLineDash([]);
+          // Corner tag label
+          const labelW = ctx.measureText(r.label).width + 8 / zoom;
+          const labelH = fontPx + 4 / zoom;
+          ctx.fillStyle = 'rgba(11, 13, 18, 0.82)';
+          ctx.fillRect(r.x + 2 / zoom, r.y + 2 / zoom, labelW, labelH);
+          ctx.fillStyle = r.color;
+          ctx.textBaseline = 'top';
+          ctx.fillText(r.label, r.x + 6 / zoom, r.y + 4 / zoom);
+        }
+        ctx.restore();
+      }
+    }
+
+    // Interactive Perspective Drawing Assist Grid (1-Pt / 2-Pt / 3-Pt / Isometric)
+    if (perspectiveGrid && perspectiveGrid.mode !== 'none') {
+      ctx.save();
+      const op = Math.max(0.1, Math.min(1, perspectiveGrid.opacity / 100));
+      const diag = Math.hypot(docWidth, docHeight) * 1.4;
+      const density = Math.max(8, Math.min(36, perspectiveGrid.density || 16));
+      if (perspectiveGrid.mode === 'isometric') {
+        ctx.strokeStyle = perspectiveGrid.color || '#38bdf8';
+        ctx.globalAlpha = op * 0.65;
+        ctx.lineWidth = 1 / zoom;
+        const step = Math.max(24, Math.round(docWidth / density));
+        const tan30 = Math.tan(Math.PI / 6);
+        for (let x = -docHeight * 2; x <= docWidth + docHeight * 2; x += step) {
+          ctx.beginPath();
+          ctx.moveTo(x, 0);
+          ctx.lineTo(x + docHeight / tan30, docHeight);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(x, 0);
+          ctx.lineTo(x - docHeight / tan30, docHeight);
+          ctx.stroke();
+        }
+        for (let x = 0; x <= docWidth; x += step) {
+          ctx.beginPath();
+          ctx.moveTo(x, 0);
+          ctx.lineTo(x, docHeight);
+          ctx.stroke();
+        }
+      } else {
+        const hY = perspectiveGrid.horizonY * docHeight;
+        const vps: Array<{ key: 'vp1' | 'vp2' | 'vp3'; x: number; y: number; color: string }> = [
+          { key: 'vp1', x: perspectiveGrid.vp1X * docWidth, y: hY, color: perspectiveGrid.color || '#38bdf8' },
+        ];
+        if (perspectiveGrid.mode === '2-point' || perspectiveGrid.mode === '3-point') {
+          vps.push({ key: 'vp2', x: perspectiveGrid.vp2X * docWidth, y: hY, color: '#f59e0b' });
+        }
+        if (perspectiveGrid.mode === '3-point') {
+          vps.push({ key: 'vp3', x: docWidth * 0.5, y: perspectiveGrid.vp3Y * docHeight, color: '#a855f7' });
+        }
+        // Horizon line
+        ctx.strokeStyle = perspectiveGrid.color || '#38bdf8';
+        ctx.globalAlpha = op * 0.9;
+        ctx.lineWidth = 1.4 / zoom;
+        ctx.setLineDash([7 / zoom, 4 / zoom]);
+        ctx.beginPath();
+        ctx.moveTo(0, hY);
+        ctx.lineTo(docWidth, hY);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Radiating perspective rays + draggable vanishing-point nodes
+        ctx.lineWidth = 0.9 / zoom;
+        for (const vp of vps) {
+          ctx.strokeStyle = vp.color;
+          ctx.globalAlpha = op * 0.52;
+          for (let i = 0; i < density; i++) {
+            const ang = (i * Math.PI * 2) / density;
+            ctx.beginPath();
+            ctx.moveTo(vp.x, vp.y);
+            ctx.lineTo(vp.x + Math.cos(ang) * diag, vp.y + Math.sin(ang) * diag);
+            ctx.stroke();
+          }
+          // Draggable handle circle
+          ctx.globalAlpha = 0.95;
+          ctx.fillStyle = vp.color;
+          ctx.beginPath();
+          ctx.arc(vp.x, vp.y, 6 / zoom, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = '#0f172a';
+          ctx.lineWidth = 1.5 / zoom;
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
     }
 
     // Custom Draggable Photoshop Ruler Guides (Cyan)
@@ -1505,57 +2373,167 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
       ctx.restore();
     }
 
-    // Free Transform (Ctrl+T) Interactive Bounding Box
+    // Free Transform (Ctrl+T) Interactive Bounding Box / Perspective Quad / 3×3 Cubic Bezier Mesh
     if (freeTransform) {
-      const cx = freeTransform.x + (freeTransform.width * freeTransform.scaleX) / 2;
-      const cy = freeTransform.y + (freeTransform.height * freeTransform.scaleY) / 2;
       const w = freeTransform.width * freeTransform.scaleX;
       const h = freeTransform.height * freeTransform.scaleY;
-      ctx.save();
-      ctx.translate(cx, cy);
-      ctx.rotate((freeTransform.rotationDeg * Math.PI) / 180);
-      ctx.strokeStyle = '#31A8FF';
-      ctx.lineWidth = 1.8 / zoom;
-      ctx.strokeRect(-w / 2, -h / 2, w, h);
-      // Crosshair diagonals
-      ctx.strokeStyle = 'rgba(49, 168, 255, 0.35)';
-      ctx.lineWidth = 1 / zoom;
-      ctx.beginPath();
-      ctx.moveTo(-w / 2, -h / 2);
-      ctx.lineTo(w / 2, h / 2);
-      ctx.moveTo(w / 2, -h / 2);
-      ctx.lineTo(-w / 2, h / 2);
-      ctx.stroke();
-      // Rotation handle stalk above top center
-      const stalk = 24 / zoom;
-      ctx.strokeStyle = '#31A8FF';
-      ctx.lineWidth = 1.5 / zoom;
-      ctx.beginPath();
-      ctx.moveTo(0, -h / 2);
-      ctx.lineTo(0, -h / 2 - stalk);
-      ctx.stroke();
-      const hs = (isMobileLayout ? 8 : 5) / zoom;
-      ctx.fillStyle = '#31A8FF';
-      ctx.beginPath();
-      ctx.arc(0, -h / 2 - stalk, hs, 0, Math.PI * 2);
-      ctx.fill();
-      // 4 Corner + 4 Edge-Midpoint scale handles (touch-friendly on mobile!)
-      ctx.fillStyle = '#ffffff';
-      ctx.strokeStyle = '#31A8FF';
-      for (const [hx, hy] of [
-        [-w / 2, -h / 2],
-        [w / 2, -h / 2],
-        [-w / 2, h / 2],
-        [w / 2, h / 2],
-        [0, -h / 2],
-        [0, h / 2],
-        [-w / 2, 0],
-        [w / 2, 0],
-      ]) {
-        ctx.fillRect(hx - hs, hy - hs, hs * 2, hs * 2);
-        ctx.strokeRect(hx - hs, hy - hs, hs * 2, hs * 2);
+      const hs = (isMobileLayout ? 8 : 5.5) / zoom;
+
+      if (freeTransform.mode === 'perspective') {
+        const corners = (freeTransform.corners || createDefaultCorners(w, h)).map((c) => ({
+          x: freeTransform.x + c.x,
+          y: freeTransform.y + c.y,
+        }));
+        ctx.save();
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 1.8 / zoom;
+        ctx.beginPath();
+        ctx.moveTo(corners[0].x, corners[0].y);
+        ctx.lineTo(corners[1].x, corners[1].y);
+        ctx.lineTo(corners[2].x, corners[2].y);
+        ctx.lineTo(corners[3].x, corners[3].y);
+        ctx.closePath();
+        ctx.stroke();
+
+        // Perspective interior 3×3 bilinear guide lines
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.38)';
+        ctx.lineWidth = 1 / zoom;
+        for (const t of [1 / 3, 2 / 3]) {
+          const topX = corners[0].x + (corners[1].x - corners[0].x) * t;
+          const topY = corners[0].y + (corners[1].y - corners[0].y) * t;
+          const botX = corners[3].x + (corners[2].x - corners[3].x) * t;
+          const botY = corners[3].y + (corners[2].y - corners[3].y) * t;
+          ctx.beginPath();
+          ctx.moveTo(topX, topY);
+          ctx.lineTo(botX, botY);
+          ctx.stroke();
+
+          const leftX = corners[0].x + (corners[3].x - corners[0].x) * t;
+          const leftY = corners[0].y + (corners[3].y - corners[0].y) * t;
+          const rightX = corners[1].x + (corners[2].x - corners[1].x) * t;
+          const rightY = corners[1].y + (corners[2].y - corners[1].y) * t;
+          ctx.beginPath();
+          ctx.moveTo(leftX, leftY);
+          ctx.lineTo(rightX, rightY);
+          ctx.stroke();
+        }
+
+        // 4 Draggable Corner Pins
+        for (let i = 0; i < 4; i++) {
+          const c = corners[i];
+          ctx.fillStyle = '#ffffff';
+          ctx.strokeStyle = '#0284c7';
+          ctx.lineWidth = 2 / zoom;
+          ctx.beginPath();
+          ctx.arc(c.x, c.y, hs * 1.35, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+        ctx.restore();
+      } else if (freeTransform.mode === 'mesh') {
+        const meshPts = (freeTransform.meshPoints || createDefaultMeshPoints(w, h)).map((p) => ({
+          x: freeTransform.x + p.x,
+          y: freeTransform.y + p.y,
+        }));
+        ctx.save();
+        // Curved iso-lines of the 3×3 Bezier patch
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 1.4 / zoom;
+        const steps = 20;
+        for (const v of [0, 1 / 3, 2 / 3, 1]) {
+          ctx.beginPath();
+          for (let s = 0; s <= steps; s++) {
+            const p = evaluateBezierPatch(meshPts, s / steps, v);
+            if (s === 0) ctx.moveTo(p.x, p.y);
+            else ctx.lineTo(p.x, p.y);
+          }
+          ctx.stroke();
+        }
+        for (const u of [0, 1 / 3, 2 / 3, 1]) {
+          ctx.beginPath();
+          for (let s = 0; s <= steps; s++) {
+            const p = evaluateBezierPatch(meshPts, u, s / steps);
+            if (s === 0) ctx.moveTo(p.x, p.y);
+            else ctx.lineTo(p.x, p.y);
+          }
+          ctx.stroke();
+        }
+        // Subtle dashed control polygon
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+        ctx.setLineDash([3 / zoom, 3 / zoom]);
+        ctx.lineWidth = 1 / zoom;
+        for (let r = 0; r < 4; r++) {
+          ctx.beginPath();
+          for (let c = 0; c < 4; c++) {
+            const p = meshPts[r * 4 + c];
+            if (c === 0) ctx.moveTo(p.x, p.y);
+            else ctx.lineTo(p.x, p.y);
+          }
+          ctx.stroke();
+        }
+        ctx.setLineDash([]);
+
+        // 16 Draggable Lattice Control Points
+        for (let idx = 0; idx < 16; idx++) {
+          const p = meshPts[idx];
+          const isCorner = idx === 0 || idx === 3 || idx === 12 || idx === 15;
+          ctx.fillStyle = isCorner ? '#38bdf8' : '#ffffff';
+          ctx.strokeStyle = isCorner ? '#ffffff' : '#0284c7';
+          ctx.lineWidth = 1.6 / zoom;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, isCorner ? hs * 1.25 : hs * 0.95, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+        ctx.restore();
+      } else {
+        const cx = freeTransform.x + w / 2;
+        const cy = freeTransform.y + h / 2;
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate((freeTransform.rotationDeg * Math.PI) / 180);
+        ctx.strokeStyle = '#31A8FF';
+        ctx.lineWidth = 1.8 / zoom;
+        ctx.strokeRect(-w / 2, -h / 2, w, h);
+        // Crosshair diagonals
+        ctx.strokeStyle = 'rgba(49, 168, 255, 0.35)';
+        ctx.lineWidth = 1 / zoom;
+        ctx.beginPath();
+        ctx.moveTo(-w / 2, -h / 2);
+        ctx.lineTo(w / 2, h / 2);
+        ctx.moveTo(w / 2, -h / 2);
+        ctx.lineTo(-w / 2, h / 2);
+        ctx.stroke();
+        // Rotation handle stalk above top center
+        const stalk = 24 / zoom;
+        ctx.strokeStyle = '#31A8FF';
+        ctx.lineWidth = 1.5 / zoom;
+        ctx.beginPath();
+        ctx.moveTo(0, -h / 2);
+        ctx.lineTo(0, -h / 2 - stalk);
+        ctx.stroke();
+        ctx.fillStyle = '#31A8FF';
+        ctx.beginPath();
+        ctx.arc(0, -h / 2 - stalk, hs, 0, Math.PI * 2);
+        ctx.fill();
+        // 4 Corner + 4 Edge-Midpoint scale handles (touch-friendly on mobile!)
+        ctx.fillStyle = '#ffffff';
+        ctx.strokeStyle = '#31A8FF';
+        for (const [hx, hy] of [
+          [-w / 2, -h / 2],
+          [w / 2, -h / 2],
+          [-w / 2, h / 2],
+          [w / 2, h / 2],
+          [0, -h / 2],
+          [0, h / 2],
+          [-w / 2, 0],
+          [w / 2, 0],
+        ]) {
+          ctx.fillRect(hx - hs, hy - hs, hs * 2, hs * 2);
+          ctx.strokeRect(hx - hs, hy - hs, hs * 2, hs * 2);
+        }
+        ctx.restore();
       }
-      ctx.restore();
     }
 
     // Clone Stamp source crosshair indicator (follows live offset while stroking!)
@@ -1637,6 +2615,72 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
       ctx.restore();
     }
 
+    // Quick Mask Mode Ruby Overlay (Photoshop Q mode)
+    if (quickMaskActive && quickMaskCanvas) {
+      ctx.save();
+      ctx.globalAlpha = 0.46;
+      ctx.drawImage(quickMaskCanvas, 0, 0, docWidth, docHeight);
+      ctx.restore();
+    }
+
+    // Patch Tool Lasso Outline + Donor Preview Offset
+    if (activeTool === 'patch' && patchPolyRef.current.length >= 2) {
+      const poly = patchPolyRef.current;
+      const off = patchOffsetRef.current;
+      ctx.save();
+      // Original damaged region outline
+      ctx.strokeStyle = 'rgba(255,255,255,0.92)';
+      ctx.lineWidth = 1.4 / zoom;
+      ctx.setLineDash([5 / zoom, 4 / zoom]);
+      ctx.beginPath();
+      ctx.moveTo(poly[0].x, poly[0].y);
+      for (let i = 1; i < poly.length; i++) ctx.lineTo(poly[i].x, poly[i].y);
+      if (patchPhaseRef.current !== 'drawing') ctx.closePath();
+      ctx.stroke();
+      // Donor offset outline while dragging
+      if (patchPhaseRef.current === 'dragging' && (Math.abs(off.dx) > 1 || Math.abs(off.dy) > 1)) {
+        ctx.strokeStyle = '#38bdf8';
+        ctx.beginPath();
+        ctx.moveTo(poly[0].x + off.dx, poly[0].y + off.dy);
+        for (let i = 1; i < poly.length; i++) ctx.lineTo(poly[i].x + off.dx, poly[i].y + off.dy);
+        ctx.closePath();
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // StreamLine / Lazy-Nezumi Pulled-String Stabilizer Tether while painting
+    if (
+      isDrawingRef.current &&
+      brush.pullString &&
+      brush.smoothing > 0 &&
+      smoothPtRef.current &&
+      cursorDocRef.current &&
+      activeLayer &&
+      (activeTool === 'brush' || activeTool === 'pencil' || activeTool === 'eraser')
+    ) {
+      const sx = smoothPtRef.current.x + activeLayer.x;
+      const sy = smoothPtRef.current.y + activeLayer.y;
+      const cx = cursorDocRef.current.x;
+      const cy = cursorDocRef.current.y;
+      if (Math.hypot(cx - sx, cy - sy) > 2) {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.85)';
+        ctx.lineWidth = 1.35 / zoom;
+        ctx.setLineDash([4 / zoom, 3 / zoom]);
+        ctx.beginPath();
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(cx, cy);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = '#38bdf8';
+        ctx.beginPath();
+        ctx.arc(sx, sy, 3 / zoom, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
     // Live Photoshop Eyedropper Color Sampling Ring Loupe (Eyedropper tool OR Alt+Click/Drag quick sampler)
     if (eyedropperLiveRef.current) {
       const ed = eyedropperLiveRef.current;
@@ -1699,18 +2743,7 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
       ctx.restore();
     }
 
-    // Exact Brush-Shape & Tablet-Aware Cursor Overlay (single crisp stroke, zero dual crosshair)
-    const cur = cursorDocRef.current;
-    if (cur && !freeTransform && !spacePressed && !eyedropperLiveRef.current && isBrushCursorTool(activeTool)) {
-      const geom = computeLiveBrushCursorGeometry(
-        brush,
-        hoverStylusRef.current,
-        tabletSettings,
-        cursorHeadingDegRef.current,
-        activeTool,
-      );
-      drawBrushCursorOverlay(ctx, cur.x, cur.y, zoom, geom, cursorStyle, activeTool);
-    }
+    // Brush cursor and Ctrl+Move dual-ring HUD are rendered on the zero-lag GPU-composited SVG cursor layer!
   };
 
   useEffect(() => {
@@ -1865,25 +2898,35 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
     return 'brush';
   };
 
-  const findLayerAtPoint = (pt: { x: number; y: number }): Layer | null => {
+  const hitTestTextLayer = (l: Layer, pt: { x: number; y: number }): boolean => {
+    if (l.type !== 'text' || !l.textData) return false;
+    const td = l.textData;
+    const tx = l.x + td.x;
+    const ty = l.y + td.y;
+    const lines = td.content.split('\n');
+    const maxLen = Math.max(4, ...lines.map((s) => s.length));
+    const approxW = Math.max(80, maxLen * td.fontSize * 0.68);
+    const approxH = Math.max(td.fontSize * 1.4, lines.length * td.fontSize * (td.lineHeight || 1.25));
+    if (td.pathMode && td.pathMode !== 'none') {
+      const r = Math.max(approxW * 0.5, (td.pathRadius ?? 160) + td.fontSize * 1.2);
+      return pt.x >= tx - r - 18 && pt.x <= tx + r + 18 && pt.y >= ty - r - 18 && pt.y <= ty + r + 18;
+    }
+    const minX = td.align === 'center' ? tx - approxW / 2 : td.align === 'right' ? tx - approxW : tx;
+    const maxX = minX + approxW;
+    return pt.x >= minX - 14 && pt.x <= maxX + 14 && pt.y >= ty - 14 && pt.y <= ty + approxH + 14;
+  };
+
+  const findLayerAtPoint = (pt: { x: number; y: number }, preferText = false): Layer | null => {
+    if (preferText) {
+      for (const l of layers) {
+        if (!l.visible) continue;
+        if (l.type === 'text' && hitTestTextLayer(l, pt)) return l;
+      }
+    }
     for (const l of layers) {
       if (!l.visible) continue;
-      if (l.type === 'text' && l.textData) {
-        const tx = l.x + l.textData.x;
-        const ty = l.y + l.textData.y;
-        const lines = l.textData.content.split('\n');
-        const maxLen = Math.max(4, ...lines.map((s) => s.length));
-        const approxW = Math.max(80, maxLen * l.textData.fontSize * 0.65);
-        const approxH = Math.max(
-          l.textData.fontSize * 1.4,
-          lines.length * l.textData.fontSize * (l.textData.lineHeight || 1.25),
-        );
-        const minX =
-          l.textData.align === 'center' ? tx - approxW / 2 : l.textData.align === 'right' ? tx - approxW : tx;
-        const maxX = minX + approxW;
-        if (pt.x >= minX - 14 && pt.x <= maxX + 14 && pt.y >= ty - 14 && pt.y <= ty + approxH + 14) {
-          return l;
-        }
+      if (l.type === 'text' && hitTestTextLayer(l, pt)) {
+        return l;
       } else if (l.type === 'vector' && l.vectorShapes) {
         if (l.vectorShapes.some((s) => hitTestVectorShape(s, pt.x - l.x, pt.y - l.y, 12))) {
           return l;
@@ -1900,20 +2943,112 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
     return null;
   };
 
+  const capturePointer = (pointerId: number) => {
+    try {
+      containerRef.current?.setPointerCapture(pointerId);
+    } catch {
+      /* synthetic or already released pointer */
+    }
+  };
+
+  const flushDeferredTouchDown = () => {
+    if (touchDeferTimerRef.current !== null) {
+      window.clearTimeout(touchDeferTimerRef.current);
+      touchDeferTimerRef.current = null;
+    }
+    const snap = touchDeferSnapshotRef.current;
+    touchDeferSnapshotRef.current = null;
+    if (!snap) return;
+    if (activeTouchesRef.current.size > 1) return;
+    const activeL = layers.find((l) => l.id === activeLayerId);
+    if (activeL && !activeL.locked && activeL.type === 'raster') {
+      const targetC = editingMask && activeL.maskCanvas ? activeL.maskCanvas : activeL.canvas;
+      touchRollbackRef.current = {
+        canvas: targetC,
+        backup: cloneCanvas(targetC),
+        startedAt: performance.now(),
+      };
+    } else {
+      touchRollbackRef.current = null;
+    }
+    executePointerDownRef.current(snap);
+  };
+
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     // Ignore right-click here; handled by onContextMenu
     if (e.button === 2) return;
+    lastClientPtRef.current = { x: e.clientX, y: e.clientY };
 
-    // Multi-Touch Gesture Engine: 2-finger pinch-zoom/pan (or 2-finger Free Transform scale+rotate!), 2-finger tap Undo, 3-finger tap Redo
+    const snap: PointerDownSnap = {
+      pointerId: e.pointerId,
+      pointerType: e.pointerType,
+      clientX: e.clientX,
+      clientY: e.clientY,
+      button: e.button,
+      buttons: e.buttons,
+      pressure: e.pressure,
+      tiltX: e.tiltX,
+      tiltY: e.tiltY,
+      twist: (e.nativeEvent as PointerEvent).twist || 0,
+      shiftKey: e.shiftKey,
+      altKey: e.altKey,
+      ctrlKey: e.ctrlKey,
+      metaKey: e.metaKey,
+    };
+
+    // Multi-Touch Gesture Engine: 2-finger pinch-zoom/pan, 2-finger tap Undo, 3-finger tap Redo — zero accidental dots!
     if (e.pointerType === 'touch') {
       activeTouchesRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
       const count = activeTouchesRef.current.size;
       if (count === 1) {
         multiTouchTapRef.current = { maxFingers: 1, startTime: performance.now(), moved: false };
+        // Palm rejection: allow immediate 1-finger pan without deferring
+        if (shouldRejectPalm(e.pointerType, tabletSettings)) {
+          dragPanStartRef.current = { x: e.clientX, y: e.clientY, panX: pan.x, panY: pan.y };
+          capturePointer(e.pointerId);
+          return;
+        }
+        // Defer single-finger touch start by 52ms so a quick 2-finger pinch never stamps an unintended brush dot
+        if (touchDeferTimerRef.current !== null) {
+          window.clearTimeout(touchDeferTimerRef.current);
+        }
+        touchDeferSnapshotRef.current = snap;
+        touchDeferTimerRef.current = window.setTimeout(() => {
+          flushDeferredTouchDown();
+        }, 52);
+        return;
       } else {
         multiTouchTapRef.current.maxFingers = Math.max(multiTouchTapRef.current.maxFingers, count);
-        // Cancel any in-progress single-finger brush draw when 2nd finger lands
+        // Cancel pending 52ms touch start immediately!
+        if (touchDeferTimerRef.current !== null) {
+          window.clearTimeout(touchDeferTimerRef.current);
+          touchDeferTimerRef.current = null;
+        }
+        touchDeferSnapshotRef.current = null;
+
+        // Rollback any dot that managed to execute in the narrow <160ms window before the 2nd finger touched down
+        const rb = touchRollbackRef.current;
+        if (rb && performance.now() - rb.startedAt <= 160) {
+          const rCtx = rb.canvas.getContext('2d');
+          if (rCtx) {
+            rCtx.save();
+            rCtx.globalCompositeOperation = 'source-over';
+            rCtx.clearRect(0, 0, rb.canvas.width, rb.canvas.height);
+            rCtx.drawImage(rb.backup, 0, 0);
+            rCtx.restore();
+            presentFrame();
+          }
+          touchRollbackRef.current = null;
+        }
+        if (quickShapeTimerRef.current !== null) {
+          window.clearTimeout(quickShapeTimerRef.current);
+          quickShapeTimerRef.current = null;
+        }
         isDrawingRef.current = false;
+        onActiveStrokeLayerChange?.(null);
+        strokePointsRef.current = [];
+        streamPendingPtsRef.current = [];
+        editDeltaBoundsRef.current = null;
         dragPanStartRef.current = null;
         ftDragRef.current = null;
         if (count === 2) {
@@ -1924,6 +3059,7 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
             startDist: dist,
             startAngle: angle,
             startZoom: zoom,
+            startRot: viewRotationDeg,
             startCenter: { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 },
             startPan: { ...pan },
             ftInit: freeTransform ? { ...freeTransform } : undefined,
@@ -1933,16 +3069,21 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
       }
     }
 
+    touchRollbackRef.current = null;
+    executePointerDown(snap);
+  };
+
+  const executePointerDown = (e: PointerDownSnap) => {
     // Palm rejection: ignore raw touch drawing when palm rejection is enabled (allow 1-finger pan instead)
     if (shouldRejectPalm(e.pointerType, tabletSettings)) {
       dragPanStartRef.current = { x: e.clientX, y: e.clientY, panX: pan.x, panY: pan.y };
-      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      capturePointer(e.pointerId);
       return;
     }
 
     if (e.button === 1 || spacePressed || activeTool === 'hand') {
       dragPanStartRef.current = { x: e.clientX, y: e.clientY, panX: pan.x, panY: pan.y };
-      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      capturePointer(e.pointerId);
       return;
     }
 
@@ -1954,7 +3095,7 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
         const cy = rect.top + rect.height / 2 + pan.y;
         const startAngle = (Math.atan2(e.clientY - cy, e.clientX - cx) * 180) / Math.PI;
         rotateViewStartRef.current = { startAngle, startRot: viewRotationDeg };
-        (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+        capturePointer(e.pointerId);
       }
       return;
     }
@@ -1964,7 +3105,7 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
       pressure: e.pressure,
       tiltX: e.tiltX,
       tiltY: e.tiltY,
-      twist: (e.nativeEvent as PointerEvent).twist || 0,
+      twist: e.twist || 0,
       isPressed: true,
     };
 
@@ -1972,10 +3113,54 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
     cursorDocRef.current = pt;
     if (pt.x < -250 || pt.y < -250 || pt.x > docWidth + 250 || pt.y > docHeight + 250) return;
 
-    // Free Transform interaction takes priority while active (rotated local-space hit testing for 8 handles + rotate knob!)
+    // Free Transform interaction takes priority while active (Affine, 4-Corner Perspective, and 16-Point Mesh Warp!)
     if (freeTransform) {
       const w = freeTransform.width * freeTransform.scaleX;
       const h = freeTransform.height * freeTransform.scaleY;
+      const hitTol = (isMobileLayout ? 26 : 18) / Math.max(0.1, zoom);
+
+      if (freeTransform.mode === 'perspective') {
+        const corners = freeTransform.corners || createDefaultCorners(w, h);
+        let hitIdx = -1;
+        for (let i = 0; i < 4; i++) {
+          if (Math.hypot(pt.x - (freeTransform.x + corners[i].x), pt.y - (freeTransform.y + corners[i].y)) <= hitTol) {
+            hitIdx = i;
+            break;
+          }
+        }
+        ftDragRef.current = {
+          mode: hitIdx >= 0 ? 'perspective-corner' : 'perspective-move',
+          pinIndex: hitIdx >= 0 ? hitIdx : undefined,
+          startDoc: pt,
+          init: { ...freeTransform, corners: corners.map((c) => ({ ...c })) as [typeof corners[0], typeof corners[1], typeof corners[2], typeof corners[3]] },
+        };
+        isDrawingRef.current = true;
+        capturePointer(e.pointerId);
+        return;
+      }
+
+      if (freeTransform.mode === 'mesh') {
+        const meshPts = freeTransform.meshPoints || createDefaultMeshPoints(w, h);
+        let hitIdx = -1;
+        let bestDist = hitTol;
+        for (let i = 0; i < 16; i++) {
+          const d = Math.hypot(pt.x - (freeTransform.x + meshPts[i].x), pt.y - (freeTransform.y + meshPts[i].y));
+          if (d <= bestDist) {
+            bestDist = d;
+            hitIdx = i;
+          }
+        }
+        ftDragRef.current = {
+          mode: hitIdx >= 0 ? 'mesh-point' : 'mesh-move',
+          pinIndex: hitIdx >= 0 ? hitIdx : undefined,
+          startDoc: pt,
+          init: { ...freeTransform, meshPoints: meshPts.map((p) => ({ ...p })) },
+        };
+        isDrawingRef.current = true;
+        capturePointer(e.pointerId);
+        return;
+      }
+
       const cx = freeTransform.x + w / 2;
       const cy = freeTransform.y + h / 2;
       const rad = (-freeTransform.rotationDeg * Math.PI) / 180;
@@ -1986,7 +3171,6 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
       const lx = relX * cos - relY * sin;
       const ly = relX * sin + relY * cos;
 
-      const hitTol = (isMobileLayout ? 24 : 16) / Math.max(0.1, zoom);
       const rotY = -h / 2 - (isMobileLayout ? 30 : 24) / Math.max(0.1, zoom);
       let mode:
         | 'move'
@@ -2011,7 +3195,7 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
 
       ftDragRef.current = { mode, startDoc: pt, init: { ...freeTransform } };
       isDrawingRef.current = true;
-      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      capturePointer(e.pointerId);
       return;
     }
 
@@ -2026,7 +3210,7 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
     if (activeTool === 'zoom') {
       zoomScrubRef.current = { startClientX: e.clientX, startZoom: zoom, moved: false };
       isDrawingRef.current = true;
-      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      capturePointer(e.pointerId);
       return;
     }
 
@@ -2051,7 +3235,253 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
       setMeasureLine(nextLine);
       isDrawingRef.current = true;
       scheduleOverlayRender();
-      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      capturePointer(e.pointerId);
+      return;
+    }
+
+    // Quick Mask Mode Painting: paint/erase ruby overlay directly onto quickMaskCanvas
+    if (quickMaskActive && quickMaskCanvas && (activeTool === 'brush' || activeTool === 'pencil' || activeTool === 'eraser')) {
+      const qCtx = quickMaskCanvas.getContext('2d');
+      if (qCtx) {
+        const isErasingMask = activeTool === 'eraser' || fgColor.toLowerCase() === '#ffffff' || fgColor.toLowerCase() === '#fff';
+        qCtx.save();
+        qCtx.globalCompositeOperation = isErasingMask ? 'destination-out' : 'source-over';
+        qCtx.fillStyle = '#e11d48';
+        qCtx.globalAlpha = Math.max(0.05, brush.opacity / 100);
+        qCtx.beginPath();
+        qCtx.arc(pt.x, pt.y, Math.max(1, brush.size / 2), 0, Math.PI * 2);
+        qCtx.fill();
+        qCtx.restore();
+        specialBrushLastPtRef.current = pt;
+        isDrawingRef.current = true;
+        scheduleOverlayRender();
+        capturePointer(e.pointerId);
+        return;
+      }
+    }
+
+    // Patch Tool: Phase 1 draws outline; Phase 2 drags outline to donor texture
+    if (activeTool === 'patch') {
+      if (patchPhaseRef.current === 'ready' && patchPolyRef.current.length >= 3) {
+        patchPhaseRef.current = 'dragging';
+        patchDragOriginRef.current = pt;
+        patchOffsetRef.current = { dx: 0, dy: 0 };
+      } else {
+        patchPhaseRef.current = 'drawing';
+        patchPolyRef.current = [pt];
+        patchOffsetRef.current = { dx: 0, dy: 0 };
+      }
+      isDrawingRef.current = true;
+      scheduleOverlayRender();
+      capturePointer(e.pointerId);
+      return;
+    }
+
+    const checkConflict = (
+      target: Layer | null | undefined,
+      toolForCheck: ToolId,
+      opts?: { checkAlphaLock?: boolean; checkCloneSource?: boolean },
+    ): boolean => {
+      let pixelAlphaAtPoint: number | null = null;
+      if (opts?.checkAlphaLock && target && target.type === 'raster' && target.alphaLock && !editingMask) {
+        const lx = Math.floor(pt.x - target.x);
+        const ly = Math.floor(pt.y - target.y);
+        if (lx >= 0 && ly >= 0 && lx < target.canvas.width && ly < target.canvas.height) {
+          const pCtx = target.canvas.getContext('2d', { willReadFrequently: true });
+          if (pCtx) {
+            pixelAlphaAtPoint = pCtx.getImageData(lx, ly, 1, 1).data[3];
+          }
+        } else {
+          pixelAlphaAtPoint = 0;
+        }
+      }
+      const conflict = diagnoseSettingConflict({
+        tool: toolForCheck,
+        activeLayer: target ?? null,
+        brush,
+        editingMask,
+        hiddenOwnerIds,
+        selection,
+        pointInDoc: pt,
+        pixelAlphaAtPoint,
+        hasCloneSource: opts?.checkCloneSource ? Boolean(cloneSourceRef.current) : true,
+      });
+      if (conflict) {
+        onSettingConflict?.(conflict);
+        if (!onSettingConflict) {
+          onNotify(`${conflict.title} — ${conflict.reason}`);
+        }
+        return true;
+      }
+      return false;
+    };
+
+    // Red Eye Removal Tool: 1-click pupil redness neutralization
+    if (activeTool === 'red-eye') {
+      const target = layers.find((l) => l.id === activeLayerId);
+      if (checkConflict(target, 'red-eye')) {
+        return;
+      }
+      if (!target || target.type !== 'raster') return;
+      const lCtx = target.canvas.getContext('2d', { willReadFrequently: true });
+      if (lCtx) {
+        const img = lCtx.getImageData(0, 0, target.canvas.width, target.canvas.height);
+        const res = applyRedEyeRemoval(
+          img.data,
+          target.canvas.width,
+          target.canvas.height,
+          pt.x - target.x,
+          pt.y - target.y,
+          Math.max(12, brush.size * 0.75),
+          58,
+        );
+        if (res.modifiedPixels > 0) {
+          lCtx.putImageData(img, 0, 0);
+          presentFrame();
+          const rad = Math.max(12, brush.size * 0.75) + 4;
+          emitCanvasPixelDeltaRect(
+            target.canvas,
+            target.id,
+            pt.x - target.x - rad,
+            pt.y - target.y - rad,
+            rad * 2,
+            rad * 2,
+          );
+          onCommitRasterMutation('Red Eye Removal');
+          onNotify(`Removed red-eye reflection (${res.modifiedPixels} px corrected)`);
+        } else {
+          onNotify('No strong red-eye pixels found at click point');
+        }
+      }
+      return;
+    }
+
+    // Color Replacement Brush: sample clicked tone, then swap hue preserving luminance
+    if (activeTool === 'color-replace') {
+      const target = layers.find((l) => l.id === activeLayerId);
+      if (checkConflict(target, 'color-replace', { checkAlphaLock: true })) {
+        return;
+      }
+      if (!target || target.type !== 'raster') return;
+      const lCtx = target.canvas.getContext('2d', { willReadFrequently: true });
+      if (lCtx) {
+        const lx = Math.max(0, Math.min(target.canvas.width - 1, Math.round(pt.x - target.x)));
+        const ly = Math.max(0, Math.min(target.canvas.height - 1, Math.round(pt.y - target.y)));
+        const px = lCtx.getImageData(lx, ly, 1, 1).data;
+        colorReplaceSampleRef.current = { r: px[0], g: px[1], b: px[2] };
+        const img = lCtx.getImageData(0, 0, target.canvas.width, target.canvas.height);
+        applyColorReplaceDab(
+          img.data,
+          target.canvas.width,
+          target.canvas.height,
+          pt.x - target.x,
+          pt.y - target.y,
+          Math.max(3, brush.size / 2),
+          fgColor,
+          tolerance,
+          brush.opacity,
+          colorReplaceSampleRef.current,
+        );
+        lCtx.putImageData(img, 0, 0);
+        presentFrame();
+        expandEditDeltaBounds(target.canvas, target.id, false, pt.x - target.x, pt.y - target.y, Math.max(4, brush.size / 2));
+        specialBrushLastPtRef.current = pt;
+        isDrawingRef.current = true;
+        capturePointer(e.pointerId);
+      }
+      return;
+    }
+
+    // Dragging Perspective Grid Vanishing Point handle directly on canvas
+    if (perspectiveGrid && perspectiveGrid.mode !== 'none' && perspectiveGrid.mode !== 'isometric' && onChangePerspectiveGrid) {
+      const vpTol = 12 / Math.max(0.1, zoom);
+      const checkVp = (nx: number, ny: number) =>
+        Math.hypot(pt.x - nx * docWidth, pt.y - ny * docHeight) <= vpTol;
+      if (checkVp(perspectiveGrid.vp1X, perspectiveGrid.horizonY)) {
+        draggingVpRef.current = 'vp1';
+        isDrawingRef.current = true;
+        capturePointer(e.pointerId);
+        return;
+      }
+      if ((perspectiveGrid.mode === '2-point' || perspectiveGrid.mode === '3-point') && checkVp(perspectiveGrid.vp2X, perspectiveGrid.horizonY)) {
+        draggingVpRef.current = 'vp2';
+        isDrawingRef.current = true;
+        capturePointer(e.pointerId);
+        return;
+      }
+      if (perspectiveGrid.mode === '3-point' && checkVp(0.5, perspectiveGrid.vp3Y)) {
+        draggingVpRef.current = 'vp3';
+        isDrawingRef.current = true;
+        capturePointer(e.pointerId);
+        return;
+      }
+    }
+
+    // Background Eraser Tool: sample color at crosshair and erase matching tones while protecting Foreground Color
+    if (activeTool === 'bg-eraser') {
+      const target = layers.find((l) => l.id === activeLayerId);
+      if (checkConflict(target, 'bg-eraser')) {
+        return;
+      }
+      if (!target || target.type !== 'raster') return;
+      const lCtx = target.canvas.getContext('2d', { willReadFrequently: true });
+      if (lCtx) {
+        const lx = Math.max(0, Math.min(target.canvas.width - 1, Math.round(pt.x - target.x)));
+        const ly = Math.max(0, Math.min(target.canvas.height - 1, Math.round(pt.y - target.y)));
+        const px = lCtx.getImageData(lx, ly, 1, 1).data;
+        bgEraserSampleRef.current = { r: px[0], g: px[1], b: px[2] };
+        const img = lCtx.getImageData(0, 0, target.canvas.width, target.canvas.height);
+        applyBackgroundEraserDab(
+          img.data,
+          target.canvas.width,
+          target.canvas.height,
+          pt.x - target.x,
+          pt.y - target.y,
+          Math.max(4, brush.size / 2),
+          bgEraserSampleRef.current,
+          tolerance,
+          brush.opacity,
+          bgEraserProtectFg ? fgColor : undefined,
+        );
+        lCtx.putImageData(img, 0, 0);
+        presentFrame();
+        expandEditDeltaBounds(target.canvas, target.id, false, pt.x - target.x, pt.y - target.y, Math.max(4, brush.size / 2));
+        specialBrushLastPtRef.current = pt;
+        isDrawingRef.current = true;
+        capturePointer(e.pointerId);
+      }
+      return;
+    }
+
+    // History Brush Tool (Y): paint back pixels from selected History snapshot
+    if (activeTool === 'history-brush') {
+      const target = layers.find((l) => l.id === activeLayerId);
+      if (checkConflict(target, 'history-brush', { checkAlphaLock: true })) {
+        return;
+      }
+      if (!target || target.type !== 'raster') return;
+      if (!historyBrushCanvas) {
+        onNotify('No history snapshot source available yet');
+        return;
+      }
+      const lCtx = target.canvas.getContext('2d');
+      if (lCtx) {
+        const rad = Math.max(2, brush.size / 2);
+        const lx = pt.x - target.x;
+        const ly = pt.y - target.y;
+        lCtx.save();
+        lCtx.globalAlpha = Math.max(0.05, brush.opacity / 100);
+        lCtx.beginPath();
+        lCtx.arc(lx, ly, rad, 0, Math.PI * 2);
+        lCtx.clip();
+        lCtx.drawImage(historyBrushCanvas, -target.x, -target.y);
+        lCtx.restore();
+        presentFrame({ x: pt.x - rad - 4, y: pt.y - rad - 4, width: rad * 2 + 8, height: rad * 2 + 8 });
+        expandEditDeltaBounds(target.canvas, target.id, false, lx, ly, rad);
+        specialBrushLastPtRef.current = pt;
+        isDrawingRef.current = true;
+        capturePointer(e.pointerId);
+      }
       return;
     }
 
@@ -2072,14 +3502,14 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
         onSyncTextStyle?.({}, hex);
         isDrawingRef.current = true;
         scheduleOverlayRender();
-        (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+        capturePointer(e.pointerId);
       }
       return;
     }
 
     if (activeTool === 'text') {
       // Edit existing text layer directly on the page if clicking on one!
-      const hitLayer = findLayerAtPoint(pt);
+      const hitLayer = findLayerAtPoint(pt, true);
       if (hitLayer && hitLayer.type === 'text' && hitLayer.textData && onUpdateExistingTextLayer) {
         onSelectLayer(hitLayer.id);
         onSyncTextStyle?.(
@@ -2091,6 +3521,14 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
             align: hitLayer.textData.align,
             letterSpacing: hitLayer.textData.letterSpacing ?? 0,
             lineHeight: hitLayer.textData.lineHeight ?? 1.25,
+            warpStyle: hitLayer.textData.warpStyle ?? 'none',
+            warpBend: hitLayer.textData.warpBend ?? 35,
+            pathMode: hitLayer.textData.pathMode ?? 'none',
+            pathRadius: hitLayer.textData.pathRadius ?? 160,
+            pathOffset: hitLayer.textData.pathOffset ?? 0,
+            pathFlip: hitLayer.textData.pathFlip ?? false,
+            strokeColor: hitLayer.textData.strokeColor ?? '#000000',
+            strokeWidth: hitLayer.textData.strokeWidth ?? 0,
           },
           hitLayer.textData.color,
         );
@@ -2125,19 +3563,19 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
           if (a.cp1x !== undefined && a.cp1y !== undefined && Math.hypot(lx - a.cp1x, ly - a.cp1y) <= hitR) {
             dragAnchorRef.current = { layerId: activeLayer.id, shapeIdx: si, anchorIdx: ai, handle: 'cp1' };
             isDrawingRef.current = true;
-            (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+            capturePointer(e.pointerId);
             return;
           }
           if (a.cp2x !== undefined && a.cp2y !== undefined && Math.hypot(lx - a.cp2x, ly - a.cp2y) <= hitR) {
             dragAnchorRef.current = { layerId: activeLayer.id, shapeIdx: si, anchorIdx: ai, handle: 'cp2' };
             isDrawingRef.current = true;
-            (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+            capturePointer(e.pointerId);
             return;
           }
           if (Math.hypot(lx - a.x, ly - a.y) <= hitR) {
             dragAnchorRef.current = { layerId: activeLayer.id, shapeIdx: si, anchorIdx: ai, handle: 'anchor' };
             isDrawingRef.current = true;
-            (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+            capturePointer(e.pointerId);
             return;
           }
         }
@@ -2159,7 +3597,7 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
       onPenAnchorsChange(nextAnchors);
       isDrawingRef.current = true;
       startPtRef.current = pt;
-      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      capturePointer(e.pointerId);
       return;
     }
 
@@ -2173,7 +3611,7 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
         if (hitGuide) {
           draggingGuideRef.current = { id: hitGuide.id, axis: hitGuide.axis, pos: hitGuide.pos };
           isDrawingRef.current = true;
-          (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+          capturePointer(e.pointerId);
           scheduleOverlayRender();
           return;
         }
@@ -2186,11 +3624,10 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
           if (hit.id !== activeLayerId) onSelectLayer(hit.id);
         }
       }
-      if (!targetLayer || targetLayer.locked) return;
-      if (targetLayer.positionLocked) {
-        onNotify(`"${targetLayer.name}" position is locked`);
+      if (checkConflict(targetLayer, 'move')) {
         return;
       }
+      if (!targetLayer) return;
       // Photoshop Alt+Drag duplicates the layer in place and drags the copy!
       if (e.altKey && onDuplicateLayerInPlace) {
         const dup = onDuplicateLayerInPlace(targetLayer.id);
@@ -2254,7 +3691,7 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
         bounds,
       };
       isDrawingRef.current = true;
-      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      capturePointer(e.pointerId);
       return;
     }
 
@@ -2282,7 +3719,7 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
           init: { x: Math.round(pt.x), y: Math.round(pt.y), width: 8, height: 8 },
         };
       }
-      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      capturePointer(e.pointerId);
       return;
     }
 
@@ -2297,7 +3734,7 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
         height: 1,
       };
       scheduleOverlayRender();
-      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      capturePointer(e.pointerId);
       return;
     }
 
@@ -2313,7 +3750,7 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
         points: [pt],
       };
       scheduleOverlayRender();
-      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      capturePointer(e.pointerId);
       return;
     }
 
@@ -2324,6 +3761,29 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
       } else {
         setPolyLassoPts((prev) => [...prev, pt]);
       }
+      return;
+    }
+
+    if (activeTool === 'lasso-magnetic') {
+      const dCtx = displayCanvasRef.current?.getContext('2d', { willReadFrequently: true });
+      if (dCtx) {
+        magneticSourceRef.current = dCtx.getImageData(0, 0, docWidth, docHeight).data;
+      }
+      const snapped = magneticSourceRef.current
+        ? snapPointToStrongestEdge(magneticSourceRef.current, docWidth, docHeight, pt.x, pt.y, 12)
+        : pt;
+      isDrawingRef.current = true;
+      lassoPointsRef.current = [snapped];
+      draftSelectionRef.current = {
+        type: 'lasso',
+        x: 0,
+        y: 0,
+        width: docWidth,
+        height: docHeight,
+        points: [snapped],
+      };
+      scheduleOverlayRender();
+      capturePointer(e.pointerId);
       return;
     }
 
@@ -2425,15 +3885,15 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
       quickSelectLastMsRef.current = performance.now();
       isDrawingRef.current = true;
       scheduleOverlayRender();
-      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      capturePointer(e.pointerId);
       return;
     }
 
     if (activeTool === 'bucket') {
-      if (!activeLayer || activeLayer.locked || activeLayer.type !== 'raster') {
-        onNotify('Select an unlocked Raster layer to use Paint Bucket');
+      if (checkConflict(activeLayer, 'bucket', { checkAlphaLock: true })) {
         return;
       }
+      if (!activeLayer || activeLayer.type !== 'raster') return;
       const ctx = activeLayer.canvas.getContext('2d');
       if (!ctx) return;
       const rgb = hexToRgb(fgColor);
@@ -2446,7 +3906,59 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
       if (!fctx) return;
 
       let filled = false;
-      if (sampleAllLayers && displayCanvasRef.current) {
+      const refLayer = layers.find(
+        (l) => l.isReference && l.visible && l.type === 'raster' && l.id !== activeLayer.id,
+      );
+      if (refLayer) {
+        const refCtx = refLayer.canvas.getContext('2d', { willReadFrequently: true });
+        if (refCtx) {
+          const rw = refLayer.canvas.width;
+          const rh = refLayer.canvas.height;
+          const rx = Math.floor(pt.x - refLayer.x);
+          const ry = Math.floor(pt.y - refLayer.y);
+          if (rx >= 0 && ry >= 0 && rx < rw && ry < rh) {
+            const refImg = refCtx.getImageData(0, 0, rw, rh);
+            const seedIdx = (ry * rw + rx) * 4;
+            const sentinel = {
+              r: refImg.data[seedIdx] ^ 0x80,
+              g: refImg.data[seedIdx + 1] ^ 0x80,
+              b: refImg.data[seedIdx + 2] ^ 0x40,
+              a: refImg.data[seedIdx + 3] === 255 ? 254 : 255,
+            };
+            const maskCopy = new Uint8ClampedArray(refImg.data);
+            const res = floodFillPixels(maskCopy, rw, rh, rx, ry, sentinel, tolerance);
+            if (res.filledCount > 0) {
+              const outImg = fctx.createImageData(lw, lh);
+              const od = outImg.data;
+              const ox = Math.round(refLayer.x - activeLayer.x);
+              const oy = Math.round(refLayer.y - activeLayer.y);
+              for (let y = 0; y < rh; y++) {
+                const ty = y + oy;
+                if (ty < 0 || ty >= lh) continue;
+                for (let x = 0; x < rw; x++) {
+                  const tx = x + ox;
+                  if (tx < 0 || tx >= lw) continue;
+                  const si = (y * rw + x) * 4;
+                  if (
+                    maskCopy[si] !== refImg.data[si] ||
+                    maskCopy[si + 1] !== refImg.data[si + 1] ||
+                    maskCopy[si + 2] !== refImg.data[si + 2] ||
+                    maskCopy[si + 3] !== refImg.data[si + 3]
+                  ) {
+                    const di = (ty * lw + tx) * 4;
+                    od[di] = rgb.r;
+                    od[di + 1] = rgb.g;
+                    od[di + 2] = rgb.b;
+                    od[di + 3] = 255;
+                  }
+                }
+              }
+              fctx.putImageData(outImg, 0, 0);
+              filled = true;
+            }
+          }
+        }
+      } else if (sampleAllLayers && displayCanvasRef.current) {
         const compCtx = displayCanvasRef.current.getContext('2d');
         if (!compCtx) return;
         const compData = new Uint8ClampedArray(compCtx.getImageData(0, 0, docWidth, docHeight).data);
@@ -2547,21 +4059,22 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
           maskedStrokeBackupRef.current = null;
         }
         presentFrame();
+        emitCanvasPixelDeltaRect(activeLayer.canvas, activeLayer.id, 0, 0, lw, lh);
         onCommitRasterMutation('Paint Bucket Fill');
       }
       return;
     }
 
     if (activeTool === 'gradient') {
-      if (!activeLayer || activeLayer.locked || activeLayer.type !== 'raster') {
-        onNotify('Select an unlocked Raster layer to apply a Gradient');
+      if (checkConflict(activeLayer, 'gradient', { checkAlphaLock: true })) {
         return;
       }
+      if (!activeLayer || activeLayer.type !== 'raster') return;
       isDrawingRef.current = true;
       startPtRef.current = pt;
       gradientDragEndRef.current = pt;
       scheduleOverlayRender();
-      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      capturePointer(e.pointerId);
       return;
     }
 
@@ -2589,7 +4102,7 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
         cornerRadius: shapeOpts.cornerRadius,
         sides: shapeOpts.sides,
       };
-      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      capturePointer(e.pointerId);
       return;
     }
 
@@ -2603,25 +4116,19 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
       return;
     }
     if (activeTool === 'clone' && !cloneSourceRef.current) {
+      if (checkConflict(activeLayer, 'clone', { checkCloneSource: true })) {
+        return;
+      }
       onNotify(isMobileLayout ? 'Tap "Pick Source" first to set Clone Stamp origin' : 'Alt+Click on the canvas first to define the Clone Stamp source');
       return;
     }
 
     // Raster Brush / Pencil / Eraser / Dodge / Burn / Healing / Clone / Blur / Sharpen / Smudge / Sponge
-    if (!activeLayer || activeLayer.locked) {
-      onNotify('Active layer is locked');
+    if (checkConflict(activeLayer, activeTool, { checkAlphaLock: true, checkCloneSource: activeTool === 'clone' })) {
       return;
     }
-    if (!editingMask && activeLayer.type !== 'raster') {
-      if (activeLayer.type === 'adjustment') {
-        onNotify('Adjustment layers are live & non-destructive — tweak sliders in Properties or add a Mask to paint');
-      } else if (activeLayer.type === 'group') {
-        onNotify('Select a Raster layer inside the folder to paint');
-      } else {
-        onNotify('Select a Raster layer or Rasterize this layer to paint');
-      }
-      return;
-    }
+    if (!activeLayer) return;
+    if (!editingMask && activeLayer.type !== 'raster') return;
 
     const targetCanvas = editingMask && activeLayer.maskCanvas ? activeLayer.maskCanvas : activeLayer.canvas;
     const rawPressure = e.pointerType === 'pen' ? applyPressureGamma(e.pressure, brush.pressureGamma ?? 1) : e.pressure;
@@ -2633,7 +4140,7 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
         pressure: rawPressure,
         tiltX: e.tiltX,
         tiltY: e.tiltY,
-        twist: (e.nativeEvent as PointerEvent).twist || 0,
+        twist: e.twist || 0,
         pointerType: e.pointerType,
         buttons: e.buttons,
         button: e.button,
@@ -2677,6 +4184,7 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
     });
 
     isDrawingRef.current = true;
+    onActiveStrokeLayerChange?.(activeLayer.id);
     const strokeStartMs = performance.now();
     // Pre-capture RGBA sample buffer ONCE at stroke start for wet/mixer/impasto/smudge brushes (ZERO per-dab GPU stalls!)
     strokeSampleBufRef.current = isHeavyPhysics
@@ -2690,7 +4198,7 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
     smoothPtRef.current = localPt;
     startPtRef.current = localPt;
     strokePointsRef.current = [localPt];
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    capturePointer(e.pointerId);
 
     // Prepare pixel-mask backup if a pixel-mask or feathered selection is active
     const hasPixelMask = Boolean(selectionMaskCanvasRef.current);
@@ -2708,6 +4216,18 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
       }
     } else {
       maskedStrokeBackupRef.current = null;
+    }
+
+    // Procreate QuickShape pre-stroke backup for Brush/Pencil strokes
+    if (quickShapeTimerRef.current !== null) {
+      window.clearTimeout(quickShapeTimerRef.current);
+      quickShapeTimerRef.current = null;
+    }
+    quickShapeSnappedRef.current = false;
+    if (quickShapeEnabled && !editingMask && (activeTool === 'brush' || activeTool === 'pencil') && !brush.eraserMode) {
+      quickShapeBackupRef.current = cloneCanvas(targetCanvas);
+    } else {
+      quickShapeBackupRef.current = null;
     }
 
     // Snapshot clean canvas for Clone Stamp so strokes don't recursively smear over themselves
@@ -2801,9 +4321,34 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
           expandDirtyRect(sp.x + activeLayer.x, sp.y + activeLayer.y, dirtyRadius);
         }
       }
+      // Shared workspace sync: stream live brush/pencil/eraser AND always track dirty pixel-delta bounds for exact pixel reconciliation on pointerUp
+      if (workspaceMode === 'shared') {
+        const isStreamable = !e.shiftKey && (activeTool === 'brush' || activeTool === 'pencil' || activeTool === 'eraser');
+        if (isStreamable) {
+          streamPendingPtsRef.current = [{ x: localPt.x, y: localPt.y, pressure: dyn.normalizedPressure }];
+          lastStreamSentMsRef.current = strokeStartMs;
+          onLiveStrokeChunk?.({
+            layerId: activeLayer.id,
+            isMask: editingMask,
+            tool: activeTool,
+            color: fgColor,
+            brush: { ...brush },
+            points: [{ x: localPt.x, y: localPt.y, pressure: dyn.normalizedPressure }],
+          });
+        }
+        for (const sp of getSymmetryTransforms(localPt, docWidth, docHeight, symmetry)) {
+          expandEditDeltaBounds(targetCanvas, activeLayer.id, editingMask, sp.x, sp.y, dirtyRadius);
+        }
+        if (e.shiftKey && lastCommittedStrokeEndRef.current) {
+          for (const sp of getSymmetryTransforms(lastCommittedStrokeEndRef.current, docWidth, docHeight, symmetry)) {
+            expandEditDeltaBounds(targetCanvas, activeLayer.id, editingMask, sp.x, sp.y, dirtyRadius);
+          }
+        }
+      }
       scheduleComposite();
     }
   };
+  executePointerDownRef.current = executePointerDown;
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.pointerType === 'touch' && activeTouchesRef.current.has(e.pointerId)) {
@@ -2844,6 +4389,14 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
           x: Math.round(pinchStateRef.current.startPan.x + panDx),
           y: Math.round(pinchStateRef.current.startPan.y + panDy),
         });
+        // Procreate-style smooth 2-finger canvas rotation with magnetic snap to 0° / ±90° / 180°
+        if (Math.abs(dAngle) > 8 || pinchStateRef.current.startRot !== 0) {
+          let rawRot = pinchStateRef.current.startRot + dAngle;
+          rawRot = (((rawRot % 360) + 540) % 360) - 180;
+          const cardinalSnap = [0, 90, -90, 180, -180].find((c) => Math.abs(rawRot - c) <= 6);
+          const resolvedRot = cardinalSnap !== undefined ? (cardinalSnap === -180 ? 180 : cardinalSnap) : Math.round(rawRot);
+          onChangeViewRotation(resolvedRot);
+        }
         return;
       }
     }
@@ -2872,6 +4425,34 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
       return;
     }
 
+    lastClientPtRef.current = { x: e.clientX, y: e.clientY };
+
+    // Ctrl + Move (without click): Horizontal scales brush size, Vertical adjusts hardness!
+    if ((e.ctrlKey || ctrlKeyHeldRef.current) && !e.metaKey && !e.altKey && !isDrawingRef.current && !freeTransform && !inlineTextPromptRef.current && isBrushCursorTool(activeTool) && onChangeBrush) {
+      if (!ctrlBrushDragRef.current) {
+        ctrlBrushDragRef.current = {
+          startClientX: e.clientX,
+          startClientY: e.clientY,
+          startSize: brush.size,
+          startHardness: brush.hardness,
+          anchorDoc: clientToDoc(e.clientX, e.clientY),
+          dirtyShortcut: false,
+        };
+      }
+      const drag = ctrlBrushDragRef.current;
+      const dx = e.clientX - drag.startClientX;
+      const dy = drag.startClientY - e.clientY;
+      const nextSize = Math.max(1, Math.min(240, Math.round(drag.startSize + dx * 0.65)));
+      const nextHardness = Math.max(0, Math.min(100, Math.round(drag.startHardness + dy * 0.6)));
+      cursorDocRef.current = drag.anchorDoc;
+      syncLiveCursorDOM(e.clientX, e.clientY, { size: nextSize, hardness: nextHardness });
+      onChangeBrush({ size: nextSize, hardness: nextHardness });
+      return;
+    } else if (!e.ctrlKey && ctrlBrushDragRef.current) {
+      ctrlBrushDragRef.current = null;
+      ctrlKeyHeldRef.current = false;
+    }
+
     const pt = clientToDoc(e.clientX, e.clientY);
     if (prevCursorDocRef.current) {
       const hdx = pt.x - prevCursorDocRef.current.x;
@@ -2891,15 +4472,20 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
       twist: (e.nativeEvent as PointerEvent).twist || 0,
       isPressed: isDrawingRef.current || e.buttons > 0,
     };
-    // Zero-React-re-render cursor tracking! Updates DOM readout & rAF overlay directly
+    // Instant synchronous GPU-composited cursor positioning (0 frame lag, 0 canvas redraw!)
     cursorDocRef.current = pt;
+    syncLiveCursorDOM(e.clientX, e.clientY);
+
     if (coordReadoutRef.current) {
       coordReadoutRef.current.textContent = `X: ${Math.round(pt.x)}  Y: ${Math.round(pt.y)}`;
     }
-    const nowSample = performance.now();
+    // Debounced idle color readout sampling — NEVER triggers synchronous GPU readback stalls while actively moving cursor!
+    if (colorSampleTimerRef.current !== null) {
+      window.clearTimeout(colorSampleTimerRef.current);
+      colorSampleTimerRef.current = null;
+    }
     if (
       !isDrawingRef.current &&
-      nowSample - lastColorSampleMsRef.current >= 55 &&
       pt.x >= 0 &&
       pt.y >= 0 &&
       pt.x < docWidth &&
@@ -2907,27 +4493,219 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
       displayCanvasRef.current &&
       colorReadoutRef.current
     ) {
-      lastColorSampleMsRef.current = nowSample;
-      const dCtx = displayCanvasRef.current.getContext('2d');
-      if (dCtx) {
-        const px = dCtx.getImageData(Math.floor(pt.x), Math.floor(pt.y), 1, 1).data;
-        const hex = rgbToHex(px[0], px[1], px[2]).toUpperCase();
-        colorReadoutRef.current.textContent = `${hex} · RGB(${px[0]},${px[1]},${px[2]})`;
-        if (colorSwatchRef.current) {
-          colorSwatchRef.current.style.backgroundColor = `rgba(${px[0]},${px[1]},${px[2]},${(px[3] / 255).toFixed(2)})`;
+      const sampleX = Math.floor(pt.x);
+      const sampleY = Math.floor(pt.y);
+      colorSampleTimerRef.current = window.setTimeout(() => {
+        colorSampleTimerRef.current = null;
+        if (!displayCanvasRef.current || !colorReadoutRef.current) return;
+        if (!colorSampleCanvasRef.current) {
+          const sc = document.createElement('canvas');
+          sc.width = 1;
+          sc.height = 1;
+          colorSampleCanvasRef.current = sc;
         }
-      }
+        const sCtx = colorSampleCanvasRef.current.getContext('2d', { willReadFrequently: true });
+        if (sCtx) {
+          sCtx.clearRect(0, 0, 1, 1);
+          sCtx.drawImage(displayCanvasRef.current, sampleX, sampleY, 1, 1, 0, 0, 1, 1);
+          const px = sCtx.getImageData(0, 0, 1, 1).data;
+          const hex = rgbToHex(px[0], px[1], px[2]).toUpperCase();
+          colorReadoutRef.current.textContent = `${hex} · RGB(${px[0]},${px[1]},${px[2]})`;
+          if (colorSwatchRef.current) {
+            colorSwatchRef.current.style.backgroundColor = `rgba(${px[0]},${px[1]},${px[2]},${(px[3] / 255).toFixed(2)})`;
+          }
+        }
+      }, activeTool === 'eyedropper' ? 35 : 150);
     }
-    scheduleOverlayRender();
-    onCursorMove(pt.x, pt.y);
+    scheduleRulerRender();
+    if (
+      polyLassoPts.length > 0 ||
+      penAnchors.length > 0 ||
+      patchPhaseRef.current !== 'idle' ||
+      activeTool === 'clone' ||
+      Boolean(draggingVpRef.current)
+    ) {
+      scheduleOverlayRender();
+    }
+    onCursorMove(pt.x, pt.y, isDrawingRef.current, brush.size);
 
     if (!isDrawingRef.current) return;
+
+    if (draggingVpRef.current && onChangePerspectiveGrid) {
+      const nx = Math.max(-0.5, Math.min(1.5, pt.x / Math.max(1, docWidth)));
+      const ny = Math.max(-0.6, Math.min(1.8, pt.y / Math.max(1, docHeight)));
+      if (draggingVpRef.current === 'vp1') {
+        onChangePerspectiveGrid({ vp1X: nx, horizonY: Math.max(0.08, Math.min(0.92, ny)) });
+      } else if (draggingVpRef.current === 'vp2') {
+        onChangePerspectiveGrid({ vp2X: nx, horizonY: Math.max(0.08, Math.min(0.92, ny)) });
+      } else {
+        onChangePerspectiveGrid({ vp3Y: ny });
+      }
+      scheduleOverlayRender();
+      return;
+    }
+
+    if (activeTool === 'bg-eraser' && specialBrushLastPtRef.current && bgEraserSampleRef.current) {
+      const target = layers.find((l) => l.id === activeLayerId);
+      if (target && target.type === 'raster' && !target.locked) {
+        const lCtx = target.canvas.getContext('2d', { willReadFrequently: true });
+        if (lCtx) {
+          const prev = specialBrushLastPtRef.current;
+          const dist = Math.hypot(pt.x - prev.x, pt.y - prev.y);
+          const step = Math.max(4, brush.size * 0.28);
+          if (dist >= step) {
+            const img = lCtx.getImageData(0, 0, target.canvas.width, target.canvas.height);
+            const steps = Math.min(12, Math.ceil(dist / step));
+            for (let s = 1; s <= steps; s++) {
+              const t = s / steps;
+              applyBackgroundEraserDab(
+                img.data,
+                target.canvas.width,
+                target.canvas.height,
+                prev.x + (pt.x - prev.x) * t - target.x,
+                prev.y + (pt.y - prev.y) * t - target.y,
+                Math.max(4, brush.size / 2),
+                bgEraserSampleRef.current,
+                tolerance,
+                brush.opacity,
+                bgEraserProtectFg ? fgColor : undefined,
+              );
+            }
+            lCtx.putImageData(img, 0, 0);
+            specialBrushLastPtRef.current = pt;
+            expandEditDeltaBounds(target.canvas, target.id, false, pt.x - target.x, pt.y - target.y, Math.max(6, brush.size * 0.6));
+            flushPendingPixelDelta(false);
+            presentFrame();
+          }
+        }
+      }
+      return;
+    }
 
     if (activeTool === 'measure' && measureLineRef.current) {
       const next = { ...measureLineRef.current, x2: pt.x, y2: pt.y };
       measureLineRef.current = next;
       setMeasureLine(next);
       scheduleOverlayRender();
+      return;
+    }
+
+    // Quick Mask Mode continuous stroke
+    if (quickMaskActive && quickMaskCanvas && specialBrushLastPtRef.current && (activeTool === 'brush' || activeTool === 'pencil' || activeTool === 'eraser')) {
+      const qCtx = quickMaskCanvas.getContext('2d');
+      if (qCtx) {
+        const prev = specialBrushLastPtRef.current;
+        const isErasingMask = activeTool === 'eraser' || fgColor.toLowerCase() === '#ffffff' || fgColor.toLowerCase() === '#fff';
+        qCtx.save();
+        qCtx.globalCompositeOperation = isErasingMask ? 'destination-out' : 'source-over';
+        qCtx.strokeStyle = '#e11d48';
+        qCtx.lineWidth = Math.max(2, brush.size);
+        qCtx.lineCap = 'round';
+        qCtx.lineJoin = 'round';
+        qCtx.globalAlpha = Math.max(0.05, brush.opacity / 100);
+        qCtx.beginPath();
+        qCtx.moveTo(prev.x, prev.y);
+        qCtx.lineTo(pt.x, pt.y);
+        qCtx.stroke();
+        qCtx.restore();
+        specialBrushLastPtRef.current = pt;
+        scheduleOverlayRender();
+        return;
+      }
+    }
+
+    // Patch Tool drag (either drawing outline or sliding to donor texture)
+    if (activeTool === 'patch') {
+      if (patchPhaseRef.current === 'drawing') {
+        const last = patchPolyRef.current[patchPolyRef.current.length - 1];
+        if (!last || Math.hypot(pt.x - last.x, pt.y - last.y) >= 3) {
+          patchPolyRef.current.push(pt);
+          scheduleOverlayRender();
+        }
+      } else if (patchPhaseRef.current === 'dragging' && patchDragOriginRef.current) {
+        patchOffsetRef.current = {
+          dx: pt.x - patchDragOriginRef.current.x,
+          dy: pt.y - patchDragOriginRef.current.y,
+        };
+        scheduleOverlayRender();
+      }
+      return;
+    }
+
+    // Color Replacement Brush continuous drag
+    if (activeTool === 'color-replace' && specialBrushLastPtRef.current) {
+      const target = layers.find((l) => l.id === activeLayerId);
+      if (target && target.type === 'raster' && !target.locked) {
+        const lCtx = target.canvas.getContext('2d', { willReadFrequently: true });
+        if (lCtx) {
+          const prev = specialBrushLastPtRef.current;
+          const dist = Math.hypot(pt.x - prev.x, pt.y - prev.y);
+          const step = Math.max(4, brush.size * 0.28);
+          if (dist >= step) {
+            const img = lCtx.getImageData(0, 0, target.canvas.width, target.canvas.height);
+            const steps = Math.min(12, Math.ceil(dist / step));
+            for (let s = 1; s <= steps; s++) {
+              const t = s / steps;
+              const ix = prev.x + (pt.x - prev.x) * t;
+              const iy = prev.y + (pt.y - prev.y) * t;
+              applyColorReplaceDab(
+                img.data,
+                target.canvas.width,
+                target.canvas.height,
+                ix - target.x,
+                iy - target.y,
+                Math.max(3, brush.size / 2),
+                fgColor,
+                tolerance,
+                brush.opacity,
+                colorReplaceSampleRef.current ?? undefined,
+              );
+            }
+            lCtx.putImageData(img, 0, 0);
+            specialBrushLastPtRef.current = pt;
+            expandEditDeltaBounds(target.canvas, target.id, false, pt.x - target.x, pt.y - target.y, Math.max(6, brush.size * 0.6));
+            flushPendingPixelDelta(false);
+            presentFrame();
+          }
+        }
+      }
+      return;
+    }
+
+    // History Brush continuous drag
+    if (activeTool === 'history-brush' && specialBrushLastPtRef.current && historyBrushCanvas) {
+      const target = layers.find((l) => l.id === activeLayerId);
+      if (target && target.type === 'raster' && !target.locked) {
+        const lCtx = target.canvas.getContext('2d');
+        if (lCtx) {
+          const prev = specialBrushLastPtRef.current;
+          const rad = Math.max(2, brush.size / 2);
+          const dist = Math.hypot(pt.x - prev.x, pt.y - prev.y);
+          const steps = Math.max(1, Math.min(24, Math.ceil(dist / Math.max(2, rad * 0.35))));
+          lCtx.save();
+          lCtx.globalAlpha = Math.max(0.05, brush.opacity / 100);
+          for (let s = 1; s <= steps; s++) {
+            const t = s / steps;
+            const ix = prev.x + (pt.x - prev.x) * t;
+            const iy = prev.y + (pt.y - prev.y) * t;
+            lCtx.save();
+            lCtx.beginPath();
+            lCtx.arc(ix - target.x, iy - target.y, rad, 0, Math.PI * 2);
+            lCtx.clip();
+            lCtx.drawImage(historyBrushCanvas, -target.x, -target.y);
+            lCtx.restore();
+          }
+          lCtx.restore();
+          specialBrushLastPtRef.current = pt;
+          const minX = Math.min(prev.x, pt.x) - rad - 4;
+          const minY = Math.min(prev.y, pt.y) - rad - 4;
+          const maxX = Math.max(prev.x, pt.x) + rad + 4;
+          const maxY = Math.max(prev.y, pt.y) + rad + 4;
+          expandEditDeltaBounds(target.canvas, target.id, false, pt.x - target.x, pt.y - target.y, rad + 4);
+          flushPendingPixelDelta(false);
+          presentFrame({ x: minX, y: minY, width: maxX - minX, height: maxY - minY });
+        }
+      }
       return;
     }
 
@@ -2963,13 +4741,35 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
       return;
     }
 
-    // Free Transform handle drag (supports 4 corners + 4 edge midpoints + Shift aspect lock + opposite-corner anchoring!)
+    // Free Transform handle drag (supports Affine, 4-Corner Perspective pins, and 16-Point 3×3 Bezier Mesh!)
     if (freeTransform && ftDragRef.current) {
       const drag = ftDragRef.current;
       const init = drag.init;
       const dx = pt.x - drag.startDoc.x;
       const dy = pt.y - drag.startDoc.y;
-      if (drag.mode === 'move') {
+      if (drag.mode === 'perspective-corner' && drag.pinIndex !== undefined && init.corners) {
+        const nextCorners = init.corners.map((c, idx) =>
+          idx === drag.pinIndex ? { x: Math.round(c.x + dx), y: Math.round(c.y + dy) } : { ...c },
+        ) as [typeof init.corners[0], typeof init.corners[1], typeof init.corners[2], typeof init.corners[3]];
+        onChangeFreeTransform({ corners: nextCorners });
+      } else if (drag.mode === 'perspective-move' && init.corners) {
+        const nextCorners = init.corners.map((c) => ({
+          x: Math.round(c.x + dx),
+          y: Math.round(c.y + dy),
+        })) as [typeof init.corners[0], typeof init.corners[1], typeof init.corners[2], typeof init.corners[3]];
+        onChangeFreeTransform({ corners: nextCorners });
+      } else if (drag.mode === 'mesh-point' && drag.pinIndex !== undefined && init.meshPoints) {
+        const nextMesh = init.meshPoints.map((p, idx) =>
+          idx === drag.pinIndex ? { x: Math.round(p.x + dx), y: Math.round(p.y + dy) } : { ...p },
+        );
+        onChangeFreeTransform({ meshPoints: nextMesh, warpPreset: 'custom' });
+      } else if (drag.mode === 'mesh-move' && init.meshPoints) {
+        const nextMesh = init.meshPoints.map((p) => ({
+          x: Math.round(p.x + dx),
+          y: Math.round(p.y + dy),
+        }));
+        onChangeFreeTransform({ meshPoints: nextMesh });
+      } else if (drag.mode === 'move') {
         onChangeFreeTransform({ x: Math.round(init.x + dx), y: Math.round(init.y + dy) });
       } else if (drag.mode === 'rotate') {
         const cx = init.x + (init.width * init.scaleX) / 2;
@@ -3213,10 +5013,15 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
       return;
     }
 
-    if (activeTool === 'lasso') {
+    if (activeTool === 'lasso' || activeTool === 'lasso-magnetic') {
       const prev = lassoPointsRef.current[lassoPointsRef.current.length - 1];
-      if (!prev || Math.hypot(pt.x - prev.x, pt.y - prev.y) >= 2) {
-        lassoPointsRef.current.push(pt);
+      const minStep = activeTool === 'lasso-magnetic' ? 6 : 2;
+      if (!prev || Math.hypot(pt.x - prev.x, pt.y - prev.y) >= minStep) {
+        const nextLassoPt =
+          activeTool === 'lasso-magnetic' && magneticSourceRef.current
+            ? snapPointToStrongestEdge(magneticSourceRef.current, docWidth, docHeight, pt.x, pt.y, 12)
+            : pt;
+        lassoPointsRef.current.push(nextLassoPt);
         draftSelectionRef.current = {
           type: 'lasso',
           x: 0,
@@ -3332,14 +5137,35 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
 
     for (const ev of samples) {
       const sDoc = clientToDoc(ev.clientX, ev.clientY);
-      const rawLocal = { x: sDoc.x - activeLayer.x, y: sDoc.y - activeLayer.y };
+      let rawLocal = { x: sDoc.x - activeLayer.x, y: sDoc.y - activeLayer.y };
+      // Procreate Drawing Assist: snap freehand strokes cleanly along nearest 45° / orthographic axis from stroke origin
+      if (activeLayer.drawingAssisted && symmetry === 'none' && startPtRef.current) {
+        const dxA = rawLocal.x - startPtRef.current.x;
+        const dyA = rawLocal.y - startPtRef.current.y;
+        const distA = Math.hypot(dxA, dyA);
+        if (distA >= 4) {
+          const snappedAngle = Math.round(Math.atan2(dyA, dxA) / (Math.PI / 4)) * (Math.PI / 4);
+          rawLocal = {
+            x: startPtRef.current.x + Math.cos(snappedAngle) * distA,
+            y: startPtRef.current.y + Math.sin(snappedAngle) * distA,
+          };
+        }
+      }
       const prevSmooth = smoothPtRef.current || rawLocal;
+      const effectiveSmooth = Math.max(brush.smoothing, brush.streamline ?? 0);
+      const motionDamp = Math.max(0, Math.min(1, (brush.motionFiltering ?? 0) / 100));
       let nextPt: { x: number; y: number };
-      if (brush.pullString && brush.smoothing > 0) {
-        const stringLen = Math.max(2, (brush.smoothing / 100) * 44);
-        nextPt = computePulledStringPoint(prevSmooth, rawLocal, stringLen);
+      if ((brush.pullString || (brush.streamline ?? 0) >= 45) && effectiveSmooth > 0) {
+        const stringLen = Math.max(2, (effectiveSmooth / 100) * 44);
+        const pulled = computePulledStringPoint(prevSmooth, rawLocal, stringLen);
+        const blend = 1 - motionDamp * 0.65;
+        nextPt = {
+          x: prevSmooth.x + (pulled.x - prevSmooth.x) * blend,
+          y: prevSmooth.y + (pulled.y - prevSmooth.y) * blend,
+        };
       } else {
-        const alpha = Math.max(0.08, 1 - brush.smoothing / 100);
+        const baseAlpha = Math.max(0.08, 1 - effectiveSmooth / 100);
+        const alpha = Math.max(0.05, baseAlpha * (1 - motionDamp * 0.65));
         nextPt = {
           x: prevSmooth.x + (rawLocal.x - prevSmooth.x) * alpha,
           y: prevSmooth.y + (rawLocal.y - prevSmooth.y) * alpha,
@@ -3456,11 +5282,28 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
       lastPtRef.current = nextPt;
       lastPressureRef.current = dyn.normalizedPressure;
       strokePointsRef.current.push(nextPt);
+
+      if (workspaceMode === 'shared') {
+        const isStreamable = activeTool === 'brush' || activeTool === 'pencil' || activeTool === 'eraser';
+        if (isStreamable) {
+          streamPendingPtsRef.current.push({ x: nextPt.x, y: nextPt.y, pressure: dyn.normalizedPressure });
+        }
+        for (const sp of getSymmetryTransforms(nextPt, docWidth, docHeight, symmetry)) {
+          expandEditDeltaBounds(targetCanvas, activeLayer.id, editingMask, sp.x, sp.y, dirtyRadius);
+        }
+      }
     }
 
     ctx.restore();
     if (hasPixelMask) {
       flushPixelMaskSelectionOnLayer(targetCanvas, activeLayer.x, activeLayer.y);
+    }
+    if (workspaceMode === 'shared') {
+      if (activeTool === 'brush' || activeTool === 'pencil' || activeTool === 'eraser') {
+        flushLiveStrokeStream(false);
+      } else {
+        flushPendingPixelDelta(false);
+      }
     }
     if (e.pointerType === 'pen') {
       onStylusTelemetry({
@@ -3471,31 +5314,112 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
         pointerType: 'pen',
       });
     }
+
+    // Procreate QuickShape Draw-and-Hold detector (holds steady ~380ms -> snaps stroke to clean geometry)
+    if (
+      quickShapeEnabled &&
+      quickShapeBackupRef.current &&
+      !quickShapeSnappedRef.current &&
+      !editingMask &&
+      (activeTool === 'brush' || activeTool === 'pencil')
+    ) {
+      if (quickShapeTimerRef.current !== null) {
+        window.clearTimeout(quickShapeTimerRef.current);
+      }
+      const capturedLayer = activeLayer;
+      const capturedTarget = targetCanvas;
+      const capturedBrush = brush;
+      const capturedColor = fgColor;
+      const capturedBg = bgColor;
+      const capturedSym = symmetry;
+      quickShapeTimerRef.current = window.setTimeout(() => {
+        quickShapeTimerRef.current = null;
+        if (!isDrawingRef.current || !quickShapeBackupRef.current || quickShapeSnappedRef.current) return;
+        const pts = strokePointsRef.current;
+        const recognized = recognizeQuickShape(pts);
+        if (!recognized || recognized.points.length < 2) return;
+        const qCtx = capturedTarget.getContext('2d');
+        if (!qCtx) return;
+        qCtx.clearRect(0, 0, capturedTarget.width, capturedTarget.height);
+        qCtx.drawImage(quickShapeBackupRef.current, 0, 0);
+        qCtx.save();
+        applyClipSelection(qCtx, capturedLayer.x, capturedLayer.y);
+        if (capturedLayer.alphaLock) {
+          qCtx.globalCompositeOperation = 'source-atop';
+        }
+        const qMode: BrushMode = activeTool === 'pencil' ? 'pencil' : 'brush';
+        for (let i = 1; i < recognized.points.length; i++) {
+          const symFrom = getSymmetryTransforms(recognized.points[i - 1], docWidth, docHeight, capturedSym);
+          const symTo = getSymmetryTransforms(recognized.points[i], docWidth, docHeight, capturedSym);
+          for (let k = 0; k < symFrom.length; k++) {
+            drawBrushSegment(
+              qCtx,
+              symFrom[k],
+              symTo[k],
+              capturedColor,
+              capturedBrush,
+              qMode,
+              1,
+              1,
+              displayCanvasRef.current,
+              {
+                bgColor: capturedBg,
+                alphaLock: Boolean(capturedLayer.alphaLock),
+                performanceBudget: activePerfBudgetRef.current,
+              },
+            );
+          }
+        }
+        qCtx.restore();
+        if (selectionMaskCanvasRef.current && maskedStrokeBackupRef.current) {
+          flushPixelMaskSelectionOnLayer(capturedTarget, capturedLayer.x, capturedLayer.y);
+        }
+        quickShapeSnappedRef.current = true;
+        presentFrame();
+        if (workspaceMode === 'shared') {
+          emitCanvasPixelDeltaRect(capturedTarget, capturedLayer.id, 0, 0, capturedTarget.width, capturedTarget.height);
+        }
+        onNotify(`QuickShape snapped: ${recognized.label}`);
+      }, 380);
+    }
+
     scheduleComposite();
   };
 
   const handlePointerUp = (e?: React.PointerEvent<HTMLDivElement>) => {
     if (e && e.pointerType === 'touch') {
+      const wasOnlyOneBeforeRelease = activeTouchesRef.current.size === 1;
       activeTouchesRef.current.delete(e.pointerId);
       if (activeTouchesRef.current.size < 2) {
         pinchStateRef.current = null;
       }
+      // If user performed a fast single-finger tap (<52ms), flush the deferred touch down before releasing!
+      if (wasOnlyOneBeforeRelease && activeTouchesRef.current.size === 0 && touchDeferSnapshotRef.current && multiTouchTapRef.current.maxFingers <= 1) {
+        flushDeferredTouchDown();
+      } else if (touchDeferTimerRef.current !== null && activeTouchesRef.current.size === 0) {
+        window.clearTimeout(touchDeferTimerRef.current);
+        touchDeferTimerRef.current = null;
+        touchDeferSnapshotRef.current = null;
+      }
+      touchRollbackRef.current = null;
       if (activeTouchesRef.current.size === 0 && multiTouchTapRef.current.maxFingers >= 2) {
         const elapsed = performance.now() - multiTouchTapRef.current.startTime;
         const maxF = multiTouchTapRef.current.maxFingers;
         const moved = multiTouchTapRef.current.moved;
         multiTouchTapRef.current = { maxFingers: 0, startTime: 0, moved: false };
         if (!moved && elapsed < 280) {
-          if (maxF === 2) {
+          if (maxF === 2 && twoFingerUndo) {
             onUndo?.();
             onNotify('2-Finger Tap: Undo');
-          } else if (maxF >= 3) {
+          } else if (maxF >= 3 && threeFingerRedo) {
             onRedo?.();
             onNotify('3-Finger Tap: Redo');
           }
         }
         return;
       }
+    } else {
+      touchRollbackRef.current = null;
     }
 
     hoverStylusRef.current = { ...hoverStylusRef.current, isPressed: false, pressure: 0 };
@@ -3510,6 +5434,20 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
     }
     if (!isDrawingRef.current) return;
     isDrawingRef.current = false;
+    onActiveStrokeLayerChange?.(null);
+
+    if (quickShapeTimerRef.current !== null) {
+      window.clearTimeout(quickShapeTimerRef.current);
+      quickShapeTimerRef.current = null;
+    }
+    quickShapeBackupRef.current = null;
+    quickShapeSnappedRef.current = false;
+
+    if (draggingVpRef.current) {
+      draggingVpRef.current = null;
+      scheduleOverlayRender();
+      return;
+    }
 
     if (draggingGuideRef.current) {
       const dg = draggingGuideRef.current;
@@ -3538,6 +5476,80 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
 
     if (activeTool === 'measure') {
       scheduleOverlayRender();
+      return;
+    }
+
+    if (quickMaskActive && specialBrushLastPtRef.current) {
+      specialBrushLastPtRef.current = null;
+      scheduleOverlayRender();
+      return;
+    }
+
+    if (activeTool === 'patch') {
+      if (patchPhaseRef.current === 'drawing') {
+        if (patchPolyRef.current.length >= 3) {
+          patchPhaseRef.current = 'ready';
+          onNotify('Patch area outlined — now drag inside to clean donor texture');
+        } else {
+          patchPhaseRef.current = 'idle';
+          patchPolyRef.current = [];
+        }
+        scheduleOverlayRender();
+      } else if (patchPhaseRef.current === 'dragging') {
+        const target = layers.find((l) => l.id === activeLayerId);
+        const off = patchOffsetRef.current;
+        if (target && target.type === 'raster' && !target.locked && (Math.abs(off.dx) > 2 || Math.abs(off.dy) > 2)) {
+          const lCtx = target.canvas.getContext('2d', { willReadFrequently: true });
+          if (lCtx) {
+            const localPoly = patchPolyRef.current.map((p) => ({ x: p.x - target.x, y: p.y - target.y }));
+            const img = lCtx.getImageData(0, 0, target.canvas.width, target.canvas.height);
+            const ok = applyPatchSeamlessTransfer(
+              img.data,
+              target.canvas.width,
+              target.canvas.height,
+              localPoly,
+              off.dx,
+              off.dy,
+              7,
+            );
+            if (ok) {
+              lCtx.putImageData(img, 0, 0);
+              presentFrame();
+              emitCanvasPixelDeltaRect(target.canvas, target.id, 0, 0, target.canvas.width, target.canvas.height);
+              onCommitRasterMutation('Patch Tool');
+              onNotify('Applied seamless Patch blend');
+            }
+          }
+        }
+        patchPhaseRef.current = 'idle';
+        patchPolyRef.current = [];
+        patchDragOriginRef.current = null;
+        patchOffsetRef.current = { dx: 0, dy: 0 };
+        scheduleOverlayRender();
+      }
+      return;
+    }
+
+    if (activeTool === 'color-replace' && specialBrushLastPtRef.current) {
+      specialBrushLastPtRef.current = null;
+      colorReplaceSampleRef.current = null;
+      flushPendingPixelDelta(true);
+      onCommitRasterMutation('Color Replacement Brush');
+      return;
+    }
+
+    if (activeTool === 'bg-eraser' && specialBrushLastPtRef.current) {
+      specialBrushLastPtRef.current = null;
+      bgEraserSampleRef.current = null;
+      flushPendingPixelDelta(true);
+      onCommitRasterMutation('Background Eraser');
+      return;
+    }
+
+    if (activeTool === 'history-brush' && specialBrushLastPtRef.current) {
+      specialBrushLastPtRef.current = null;
+      flushPendingPixelDelta(true);
+      onCommitRasterMutation('History Brush');
       return;
     }
 
@@ -3573,9 +5585,10 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
       return;
     }
 
-    if (activeTool === 'lasso') {
+    if (activeTool === 'lasso' || activeTool === 'lasso-magnetic') {
       const draft = draftSelectionRef.current;
       draftSelectionRef.current = null;
+      magneticSourceRef.current = null;
       if (draft && draft.points && draft.points.length >= 3) {
         onSelectionChange({ ...draft, points: [...draft.points] });
       }
@@ -3669,6 +5682,7 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
         }
         presentFrame();
         scheduleOverlayRender();
+        emitCanvasPixelDeltaRect(activeLayer.canvas, activeLayer.id, 0, 0, activeLayer.canvas.width, activeLayer.canvas.height);
         onCommitRasterMutation('Gradient Fill');
       }
       startPtRef.current = null;
@@ -3708,6 +5722,13 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
       if (pts.length > 0) {
         lastCommittedStrokeEndRef.current = pts[pts.length - 1];
       }
+      if (workspaceMode === 'shared') {
+        if (activeTool === 'brush' || activeTool === 'pencil' || activeTool === 'eraser') {
+          flushLiveStrokeStream(true);
+        }
+        // Reconcile exact rendered pixels (wet mix, impasto, symmetry, alpha lock, selections) via compact dirty-rect delta
+        flushPendingPixelDelta(true);
+      }
       strokePointsRef.current = [];
       lastPtRef.current = null;
       smoothPtRef.current = null;
@@ -3728,6 +5749,47 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
       }
       scheduleOverlayRender();
     }
+  };
+
+  const handlePointerCancel = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'touch') {
+      activeTouchesRef.current.delete(e.pointerId);
+      if (activeTouchesRef.current.size < 2) {
+        pinchStateRef.current = null;
+      }
+      if (touchDeferTimerRef.current !== null) {
+        window.clearTimeout(touchDeferTimerRef.current);
+        touchDeferTimerRef.current = null;
+      }
+      touchDeferSnapshotRef.current = null;
+      const rb = touchRollbackRef.current;
+      if (rb && performance.now() - rb.startedAt <= 180) {
+        const rCtx = rb.canvas.getContext('2d');
+        if (rCtx) {
+          rCtx.save();
+          rCtx.globalCompositeOperation = 'source-over';
+          rCtx.clearRect(0, 0, rb.canvas.width, rb.canvas.height);
+          rCtx.drawImage(rb.backup, 0, 0);
+          rCtx.restore();
+          presentFrame();
+        }
+      }
+      touchRollbackRef.current = null;
+      multiTouchTapRef.current = { maxFingers: 0, startTime: 0, moved: false };
+    }
+    if (quickShapeTimerRef.current !== null) {
+      window.clearTimeout(quickShapeTimerRef.current);
+      quickShapeTimerRef.current = null;
+    }
+    onActiveStrokeLayerChange?.(null);
+    isDrawingRef.current = false;
+    dragPanStartRef.current = null;
+    rotateViewStartRef.current = null;
+    ftDragRef.current = null;
+    strokePointsRef.current = [];
+    streamPendingPtsRef.current = [];
+    editDeltaBoundsRef.current = null;
+    scheduleOverlayRender();
   };
 
   const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
@@ -3782,15 +5844,21 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
-      onPointerCancel={handlePointerUp}
+      onPointerCancel={handlePointerCancel}
         onDragOver={(e) => {
           if (e.dataTransfer.types.includes('Files')) {
             e.preventDefault();
+            e.stopPropagation();
             e.dataTransfer.dropEffect = 'copy';
             setDragFileOver(true);
-            const rect = e.currentTarget.getBoundingClientRect();
-            const relY = (e.clientY - rect.top) / Math.max(1, rect.height);
-            setDropZoneHover(relY > 0.76 ? 'open-document' : 'place-layer');
+            const targetZone = resolveDropZoneFromGeometry({
+              clientX: e.clientX,
+              clientY: e.clientY,
+              artboardRect: artboardRef.current?.getBoundingClientRect() || null,
+              hasActiveDocument: Boolean(activeTabObj),
+              altKey: e.altKey,
+            });
+            setDropZoneHover(targetZone);
           }
         }}
         onDragLeave={(e) => {
@@ -3802,9 +5870,13 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
         onDrop={(e) => {
           e.preventDefault();
           e.stopPropagation();
-          const rect = e.currentTarget.getBoundingClientRect();
-          const relY = (e.clientY - rect.top) / Math.max(1, rect.height);
-          const targetZone: 'place-layer' | 'open-document' = relY > 0.76 ? 'open-document' : 'place-layer';
+          const targetZone = resolveDropZoneFromGeometry({
+            clientX: e.clientX,
+            clientY: e.clientY,
+            artboardRect: artboardRef.current?.getBoundingClientRect() || null,
+            hasActiveDocument: Boolean(activeTabObj),
+            altKey: e.altKey,
+          });
           setDragFileOver(false);
           setDropZoneHover('place-layer');
           if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
@@ -3820,7 +5892,7 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
           // Double-clicking a Text layer with Move tool enters direct on-page WYSIWYG typing!
           if (activeTool === 'move') {
             const pt = clientToDoc(e.clientX, e.clientY);
-            const hit = findLayerAtPoint(pt);
+            const hit = findLayerAtPoint(pt, true);
             if (hit && hit.type === 'text' && hit.textData && onUpdateExistingTextLayer) {
               onSelectLayer(hit.id);
               onSelectTool?.('text');
@@ -3833,6 +5905,14 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
                   align: hit.textData.align,
                   letterSpacing: hit.textData.letterSpacing ?? 0,
                   lineHeight: hit.textData.lineHeight ?? 1.25,
+                  warpStyle: hit.textData.warpStyle ?? 'none',
+                  warpBend: hit.textData.warpBend ?? 35,
+                  pathMode: hit.textData.pathMode ?? 'none',
+                  pathRadius: hit.textData.pathRadius ?? 160,
+                  pathOffset: hit.textData.pathOffset ?? 0,
+                  pathFlip: hit.textData.pathFlip ?? false,
+                  strokeColor: hit.textData.strokeColor ?? '#000000',
+                  strokeWidth: hit.textData.strokeWidth ?? 0,
                 },
                 hit.textData.color,
               );
@@ -3850,41 +5930,39 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
           e.preventDefault();
           onCanvasContextMenu(e, clientToDoc(e.clientX, e.clientY));
         }}
+        onPointerEnter={(e) => {
+          lastClientPtRef.current = { x: e.clientX, y: e.clientY };
+          syncLiveCursorDOM(e.clientX, e.clientY);
+        }}
         onPointerLeave={() => {
           cursorDocRef.current = null;
+          clearLiveCursorCanvas();
           if (coordReadoutRef.current) coordReadoutRef.current.textContent = 'X: —  Y: —';
-          scheduleOverlayRender();
+          scheduleRulerRender();
+          onCursorLeave?.();
         }}
         className={`flex-1 relative overflow-hidden touch-none ${cursorClass}`}
       >
-        {/* Dual-Zone Universal File Drop Overlay (Place as Layer vs Open as New Document) */}
+        {/* Context-Aware File Drop Indicator (Artboard -> Place Layer | Empty Space / Tab Bar -> New Tab) */}
         {dragFileOver && (
-          <div className="absolute inset-3 z-50 flex flex-col gap-2.5 pointer-events-none">
-            <div
-              className={`flex-1 rounded-xl shoal-glass border-2 border-dashed flex flex-col items-center justify-center gap-2 px-4 text-center transition-colors ${
-                dropZoneHover === 'place-layer'
-                  ? 'border-[var(--ps-accent-bright)] bg-[var(--ps-accent-soft)]/50'
-                  : 'border-[var(--ps-border-subtle)] opacity-75'
-              }`}
-            >
-              <Upload className="w-8 h-8 text-[var(--ps-accent-bright)]" />
-              <div className="text-sm font-semibold text-[var(--ps-text)]">
-                Drop Here to Place as New Layer(s)
-              </div>
-              <div className="text-[11px] text-[var(--ps-text-muted)] max-w-md">
-                Multi-file PNG, JPG, WEBP, SVG, PSD, SHOAL, TIFF, BMP, TGA · Dropping .ABR or .shoalbrush auto-installs brushes
-              </div>
-            </div>
-            <div
-              className={`h-20 rounded-xl shoal-glass border-2 border-dashed flex items-center justify-center gap-2 px-4 text-center transition-colors ${
-                dropZoneHover === 'open-document'
-                  ? 'border-amber-400 bg-amber-500/15 text-amber-200'
-                  : 'border-[var(--ps-border-subtle)] text-[var(--ps-text-muted)]'
-              }`}
-            >
-              <span className="text-xs font-semibold">
-                Or drop in this bottom bar to Open as New Document (replaces canvas)
+          <div
+            data-testid="canvas-drop-indicator"
+            className={`absolute inset-2 z-50 rounded-xl border-2 border-dashed flex flex-col justify-between items-center p-3 pointer-events-none transition-colors ${
+              dropZoneHover === 'open-document'
+                ? 'border-amber-400 bg-amber-500/10'
+                : 'border-[var(--ps-accent-bright)] bg-[var(--ps-accent-soft)]/15'
+            }`}
+          >
+            <div className="shoal-glass px-3.5 py-2 rounded-full border border-[var(--ps-border-subtle)] shadow-lg flex items-center gap-2 text-xs font-semibold">
+              <Upload className={`w-4 h-4 ${dropZoneHover === 'open-document' ? 'text-amber-300' : 'text-[var(--ps-accent-bright)]'}`} />
+              <span>
+                {dropZoneHover === 'open-document'
+                  ? 'Drop in Empty Space to Open in a New Document Tab'
+                  : 'Drop on Document to Place as Layer · Drop Outside or on Tab Bar for New Tab'}
               </span>
+            </div>
+            <div className="px-2.5 py-1 rounded-full bg-black/60 text-[10px] text-zinc-200">
+              PNG, JPG, WEBP, SVG, PSD, SHOAL, TIFF, BMP, TGA · .ABR / .shoalbrush auto-install brushes
             </div>
           </div>
         )}
@@ -3961,11 +6039,25 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
               }}
               className="absolute top-0 left-0 bottom-0 w-[18px] bg-[var(--ps-ruler-bg)] border-r border-[var(--ps-border)] z-10 cursor-col-resize"
             />
+            <div
+              ref={topRulerTickRef}
+              aria-hidden="true"
+              className="pointer-events-none absolute top-0 left-0 w-[1.5px] h-[18px] bg-[#38bdf8] z-20"
+              style={{ opacity: 0 }}
+            />
+            <div
+              ref={leftRulerTickRef}
+              aria-hidden="true"
+              className="pointer-events-none absolute top-0 left-0 h-[1.5px] w-[18px] bg-[#38bdf8] z-20"
+              style={{ opacity: 0 }}
+            />
           </>
         )}
 
         {/* Centered Zoomed, Rotatable & Flippable Artboard */}
         <div
+          ref={artboardRef}
+          data-testid="document-artboard"
           className="absolute left-1/2 top-1/2 shadow-[0_14px_44px_rgba(0,0,0,0.62)] ring-1 ring-black/60 ps-checkerboard"
           style={{
             width: docWidth * zoom,
@@ -3973,30 +6065,63 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
             transform: `translate(calc(-50% + ${pan.x}px), calc(-50% + ${pan.y}px)) rotate(${viewRotationDeg}deg) scaleX(${viewFlipX ? -1 : 1})`,
           }}
         >
-          <canvas
-            ref={displayCanvasRef}
-            data-testid="studio-canvas"
-            width={docWidth}
-            height={docHeight}
-            className={`w-full h-full block ${gpuActiveBackend !== 'canvas2d' ? 'opacity-0' : ''}`}
-            style={{
-              imageRendering: zoom >= 3 ? 'pixelated' : 'auto',
-              filter: gpuActiveBackend === 'canvas2d' && grayscaleProof ? 'grayscale(100%)' : 'none',
-            }}
-          />
+          {/* Procreate Canvas Background Color Layer (toggleable for transparent PNG export) */}
+          {canvasBgVisible && (
+            <div
+              data-testid="canvas-bg-color-layer"
+              className="absolute inset-0 pointer-events-none"
+              style={{ backgroundColor: canvasBgColor }}
+            />
+          )}
+          {/* Seamless 3x3 Wrap-Around Pattern Tile Preview (Shift+W) */}
+          {tilePreviewMode && (
+            <canvas
+              ref={tileCanvasRef}
+              data-testid="seamless-tile-preview"
+              className="absolute pointer-events-none opacity-65"
+              style={{
+                left: -docWidth * zoom,
+                top: -docHeight * zoom,
+                width: docWidth * 3 * zoom,
+                height: docHeight * 3 * zoom,
+                imageRendering: zoom >= 3 ? 'pixelated' : 'auto',
+              }}
+            />
+          )}
+          {(() => {
+            const gpuOverlayActive =
+              gpuActiveBackend !== 'canvas2d' &&
+              gpuPresentOk &&
+              (!channels.r || !channels.g || !channels.b || grayscaleProof);
+            return (
+              <>
+                <canvas
+                  ref={displayCanvasRef}
+                  data-testid="studio-canvas"
+                  width={docWidth}
+                  height={docHeight}
+                  className={`w-full h-full block ${gpuOverlayActive ? 'opacity-0' : ''}`}
+                  style={{
+                    imageRendering: zoom >= 3 ? 'pixelated' : 'auto',
+                    filter: !gpuOverlayActive && grayscaleProof ? 'grayscale(100%)' : 'none',
+                  }}
+                />
 
-          {/* Hardware-Accelerated WebGPU / WebGL2 Presentation Surface */}
-          <canvas
-            key={gpuBackendPreference}
-            ref={gpuCanvasRef}
-            data-gpu-backend={gpuActiveBackend}
-            width={docWidth}
-            height={docHeight}
-            className={`absolute inset-0 w-full h-full block pointer-events-none ${gpuActiveBackend === 'canvas2d' ? 'hidden' : ''}`}
-            style={{
-              imageRendering: zoom >= 3 ? 'pixelated' : 'auto',
-            }}
-          />
+                {/* Hardware-Accelerated WebGPU / WebGL2 Shader Surface for Channels & Grayscale Proof */}
+                <canvas
+                  key={`${gpuBackendPreference}:${mountedSurfaceKey}`}
+                  ref={gpuCanvasRef}
+                  data-gpu-backend={gpuActiveBackend}
+                  width={docWidth}
+                  height={docHeight}
+                  className={`absolute inset-0 w-full h-full block pointer-events-none ${gpuOverlayActive ? '' : 'hidden'}`}
+                  style={{
+                    imageRendering: zoom >= 3 ? 'pixelated' : 'auto',
+                  }}
+                />
+              </>
+            );
+          })()}
 
           {/* Dimmed Tracing Reference Overlay (for manual hyper-detail logo tracing) */}
           {tracingRef.visible && tracingRef.dataUrl && (
@@ -4015,44 +6140,216 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
             className="absolute inset-0 w-full h-full pointer-events-none"
           />
 
-          {/* Live Remote Collaborator Cursors (only in Shared Workspace) */}
+          {rigOverlayNode}
+
+          {/* Before / After Split-Screen Comparison Curtain */}
+          {beforeAfterSplit && beforeAfterDataUrl && (
+            <div className="absolute inset-0 z-30 pointer-events-none select-none overflow-hidden">
+              <div
+                className="absolute inset-y-0 left-0 overflow-hidden"
+                style={{ width: `${splitPosPct}%` }}
+              >
+                <img
+                  src={beforeAfterDataUrl}
+                  alt="Before original snapshot"
+                  className="block h-full max-w-none"
+                  style={{ width: `${docWidth * zoom}px`, height: `${docHeight * zoom}px` }}
+                />
+                <span className="absolute top-2 left-2 px-1.5 py-0.5 rounded bg-black/75 text-white text-[10px] font-semibold">
+                  Before
+                </span>
+              </div>
+              <span className="absolute top-2 right-2 px-1.5 py-0.5 rounded bg-[#1473e6]/90 text-white text-[10px] font-semibold">
+                After
+              </span>
+              <div
+                role="slider"
+                aria-label="Before and After split position"
+                aria-valuemin={2}
+                aria-valuemax={98}
+                aria-valuenow={Math.round(splitPosPct)}
+                tabIndex={0}
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const parentRect = (e.currentTarget.parentElement as HTMLElement).getBoundingClientRect();
+                  const updateFromClientX = (clientX: number) => {
+                    const pct = ((clientX - parentRect.left) / Math.max(1, parentRect.width)) * 100;
+                    setSplitPosPct(Math.max(2, Math.min(98, pct)));
+                  };
+                  updateFromClientX(e.clientX);
+                  const onMove = (ev: PointerEvent) => updateFromClientX(ev.clientX);
+                  const onUp = () => {
+                    window.removeEventListener('pointermove', onMove);
+                    window.removeEventListener('pointerup', onUp);
+                  };
+                  window.addEventListener('pointermove', onMove);
+                  window.addEventListener('pointerup', onUp);
+                }}
+                style={{ left: `${splitPosPct}%` }}
+                className="absolute inset-y-0 -ml-[1px] w-[2px] bg-white shadow-[0_0_8px_rgba(0,0,0,0.85)] pointer-events-auto cursor-ew-resize"
+              >
+                <div className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-6 h-8 rounded bg-[#151923]/95 border border-white/80 text-white flex items-center justify-center text-[10px] font-bold shadow-lg">
+                  ↔
+                </div>
+              </div>
+              {onCloseBeforeAfter && (
+                <button
+                  type="button"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={onCloseBeforeAfter}
+                  className="pointer-events-auto absolute bottom-2 right-2 px-2 py-0.5 rounded bg-black/80 hover:bg-black text-white text-[10px] font-medium cursor-pointer"
+                >
+                  Exit Split View (\)
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Single Accurate Live Remote Collaborator Cursor (canvas-space locked, counter-rotated/flipped, live brush ring when drawing) */}
           {workspaceMode === 'shared' &&
             remotePeers
-              .filter((p) => p.cursor)
-              .map((peer) => (
+              .filter((p) => p.cursor && Number.isFinite(p.cursor.x) && Number.isFinite(p.cursor.y))
+              .map((peer) => {
+                const ringDiameter = peer.isDrawing
+                  ? Math.max(10, Math.min(220, Math.round((peer.brushSize || 16) * zoom)))
+                  : 0;
+                return (
+                  <div
+                    key={peer.clientId}
+                    data-testid="remote-canvas-cursor"
+                    className="absolute top-0 left-0 pointer-events-none z-30 transition-transform duration-75 ease-linear will-change-transform"
+                    style={{
+                      transform: `translate3d(${Math.round(peer.cursor!.x * zoom)}px, ${Math.round(peer.cursor!.y * zoom)}px, 0)`,
+                    }}
+                  >
+                    {ringDiameter > 0 && (
+                      <div
+                        className="absolute -translate-x-1/2 -translate-y-1/2 rounded-full border-2 pointer-events-none"
+                        style={{
+                          width: ringDiameter,
+                          height: ringDiameter,
+                          borderColor: peer.color,
+                          boxShadow: '0 0 0 1px rgba(255,255,255,0.65)',
+                        }}
+                      />
+                    )}
+                    <div
+                      className="origin-top-left"
+                      style={{
+                        transform: `scaleX(${viewFlipX ? -1 : 1}) rotate(${-viewRotationDeg}deg)`,
+                      }}
+                    >
+                      <svg
+                        width="20"
+                        height="20"
+                        viewBox="0 0 20 20"
+                        className="drop-shadow-[0_2px_4px_rgba(0,0,0,0.7)] -ml-0.5 -mt-0.5"
+                      >
+                        <path
+                          d="M2 2L16.5 8L10 10.4L7.6 17L2 2Z"
+                          fill={peer.color}
+                          stroke="#ffffff"
+                          strokeWidth="1.6"
+                          strokeLinejoin="round"
+                        />
+                      </svg>
+                      <div
+                        className="ml-3 -mt-1 px-2 py-0.5 rounded-md text-[10px] font-semibold text-white whitespace-nowrap shadow-lg border border-white/30 flex items-center gap-1"
+                        style={{ backgroundColor: peer.color }}
+                      >
+                        {peer.isDrawing && (
+                          <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse shrink-0" />
+                        )}
+                        <span>{peer.name}</span>
+                        {peer.tool && <span className="opacity-85 font-normal">· {peer.tool}</span>}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+
+          {/* Owner-Private Live MCP Virtual Cursor Overlay (never synced to shared rooms) */}
+          {mcpVirtualCursor?.visible &&
+            Number.isFinite(mcpVirtualCursor.x) &&
+            Number.isFinite(mcpVirtualCursor.y) && (() => {
+              const mcpRingDiameter = Math.max(
+                10,
+                Math.min(260, Math.round((mcpVirtualCursor.brushSize || 16) * zoom)),
+              );
+              const cursorAccent = '#06b6d4';
+              return (
                 <div
-                  key={peer.clientId}
-                  className="absolute pointer-events-none z-30 transition-transform duration-75"
+                  data-testid="mcp-virtual-cursor"
+                  className="absolute top-0 left-0 pointer-events-none z-40 transition-transform duration-75 ease-linear will-change-transform"
                   style={{
-                    left: peer.cursor!.x * zoom,
-                    top: peer.cursor!.y * zoom,
+                    transform: `translate3d(${Math.round(mcpVirtualCursor.x * zoom)}px, ${Math.round(mcpVirtualCursor.y * zoom)}px, 0)`,
                   }}
                 >
                   <div
-                    className="w-3 h-3 rounded-full border-2 border-white shadow"
-                    style={{ backgroundColor: peer.color }}
+                    className="absolute -translate-x-1/2 -translate-y-1/2 rounded-full pointer-events-none transition-all duration-75"
+                    style={{
+                      width: mcpRingDiameter,
+                      height: mcpRingDiameter,
+                      border: mcpVirtualCursor.pressed
+                        ? `2.5px solid ${mcpVirtualCursor.color || cursorAccent}`
+                        : `1.5px dashed ${cursorAccent}`,
+                      boxShadow: mcpVirtualCursor.pressed
+                        ? `0 0 0 1.5px rgba(255,255,255,0.85), 0 0 12px ${cursorAccent}80`
+                        : '0 0 0 1px rgba(0,0,0,0.45)',
+                    }}
                   />
                   <div
-                    className="mt-0.5 px-1.5 py-0.5 rounded text-[10px] font-medium text-white whitespace-nowrap shadow"
-                    style={{ backgroundColor: peer.color }}
+                    className="origin-top-left"
+                    style={{
+                      transform: `scaleX(${viewFlipX ? -1 : 1}) rotate(${-viewRotationDeg}deg)`,
+                    }}
                   >
-                    {peer.name}
+                    <svg
+                      width="22"
+                      height="22"
+                      viewBox="0 0 20 20"
+                      className="drop-shadow-[0_2px_6px_rgba(0,0,0,0.8)] -ml-0.5 -mt-0.5"
+                    >
+                      <path
+                        d="M2 2L16.5 8L10 10.4L7.6 17L2 2Z"
+                        fill={mcpVirtualCursor.pressed ? mcpVirtualCursor.color || cursorAccent : cursorAccent}
+                        stroke="#ffffff"
+                        strokeWidth="1.7"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                    <div className="ml-3 -mt-1 px-2 py-0.5 rounded-md text-[10px] font-semibold text-white whitespace-nowrap shadow-xl border border-cyan-200/40 bg-[#0b1322]/95 flex items-center gap-1.5">
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                          mcpVirtualCursor.pressed ? 'bg-emerald-400 animate-ping' : 'bg-cyan-400'
+                        }`}
+                      />
+                      <span>{mcpVirtualCursor.label || 'MCP Pilot'}</span>
+                      {mcpVirtualCursor.tool && (
+                        <span className="text-cyan-300 font-normal">· {mcpVirtualCursor.tool}</span>
+                      )}
+                      <span className="text-white/55 font-mono text-[9px]">
+                        {Math.round(mcpVirtualCursor.x)},{Math.round(mcpVirtualCursor.y)}
+                      </span>
+                    </div>
                   </div>
                 </div>
-              ))}
+              );
+            })()}
 
           {/* Direct On-Canvas WYSIWYG Live Type Editor (renders right on the page in exact chosen font, size, weight, color, and alignment!) */}
           {inlineTextPrompt && (() => {
             const lines = (inlineTextPrompt.value || ' ').split('\n');
-            const longest = Math.max(4, ...lines.map((s) => s.length));
+            const longest = Math.max(6, ...lines.map((s) => s.length));
             const scaledFontPx = Math.max(8, textOpts.fontSize * zoom);
             const lh = textOpts.lineHeight ?? 1.25;
             const trackingPx = (textOpts.letterSpacing ?? 0) * zoom;
             const estWidth = Math.max(
-              scaledFontPx * 2.5,
-              longest * (scaledFontPx * 0.68 + Math.max(0, trackingPx)) + scaledFontPx * 1.2,
+              scaledFontPx * 3,
+              longest * (scaledFontPx * 0.78 + Math.max(0, trackingPx)) + scaledFontPx * 2.2,
             );
-            const estHeight = Math.max(scaledFontPx * lh, lines.length * scaledFontPx * lh + 4);
+            const estHeight = Math.max(scaledFontPx * lh + 8, lines.length * scaledFontPx * lh + 10);
             const alignTranslate =
               textOpts.align === 'center'
                 ? 'translateX(-50%)'
@@ -4556,6 +6853,14 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
             </div>
           </div>
         )}
+
+        {/* Zero-Lag HiDPI Full-Viewport Brush Cursor, Ctrl+Move HUD & Optional 4× Pixel Loupe */}
+        <canvas
+          ref={cursorCanvasRef}
+          data-testid="live-brush-cursor"
+          aria-hidden="true"
+          className="pointer-events-none select-none absolute inset-0 w-full h-full z-40"
+        />
       </div>
   );
 
@@ -4567,7 +6872,30 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
           role="tablist"
           aria-label="Open documents"
           data-testid="document-tab-strip"
-          className="h-7 bg-[var(--ps-bg-app)] border-b border-[var(--ps-border)] flex items-center justify-between px-1 shrink-0 gap-1"
+          onDragOver={(e) => {
+            if (e.dataTransfer.types.includes('Files')) {
+              e.preventDefault();
+              e.stopPropagation();
+              e.dataTransfer.dropEffect = 'copy';
+              setTabStripDragOver(true);
+            }
+          }}
+          onDragLeave={(e) => {
+            if (e.currentTarget === e.target || !e.currentTarget.contains(e.relatedTarget as Node)) {
+              setTabStripDragOver(false);
+            }
+          }}
+          onDrop={(e) => {
+            if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+              e.preventDefault();
+              e.stopPropagation();
+              setTabStripDragOver(false);
+              onDropFiles(e.dataTransfer.files, 'open-document');
+            }
+          }}
+          className={`h-7 bg-[var(--ps-bg-app)] border-b flex items-center justify-between px-1 shrink-0 gap-1 transition-colors ${
+            tabStripDragOver ? 'border-amber-400 bg-amber-500/15' : 'border-[var(--ps-border)]'
+          }`}
         >
           <div className="flex items-center gap-0.5 min-w-0 overflow-x-auto flex-1">
             {openBarTabs.map((tab) => {
@@ -4701,7 +7029,33 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
       )}
 
       {/* Workspace Stage: Docked Canvas, Pop-Out Floating Windows, or Empty Start Screen */}
-      <div ref={workspaceStageRef} className="flex-1 flex flex-col relative overflow-hidden bg-[var(--ps-bg-canvas)]">
+      <div
+        ref={workspaceStageRef}
+        onDragOver={(e) => {
+          if (e.dataTransfer.types.includes('Files')) {
+            e.preventDefault();
+            e.stopPropagation();
+            e.dataTransfer.dropEffect = 'copy';
+            setStageDragOver(true);
+          }
+        }}
+        onDragLeave={(e) => {
+          if (e.currentTarget === e.target || !e.currentTarget.contains(e.relatedTarget as Node)) {
+            setStageDragOver(false);
+          }
+        }}
+        onDrop={(e) => {
+          if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+            e.preventDefault();
+            e.stopPropagation();
+            setStageDragOver(false);
+            onDropFiles(e.dataTransfer.files, 'open-document');
+          }
+        }}
+        className={`flex-1 flex flex-col relative overflow-hidden bg-[var(--ps-bg-canvas)] ${
+          stageDragOver && (!activeTabObj || isActiveFloating) ? 'ring-2 ring-inset ring-amber-400/90' : ''
+        }`}
+      >
         {/* Background Popped-Out Floating Documents (click any window to bring it active!) */}
         {!hideDesktopChrome &&
           backgroundFloatingTabs.map((tab) => (
@@ -4781,9 +7135,11 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
         {!activeTabObj ? (
           <div className="flex-1 flex flex-col items-center justify-center p-6 text-center gap-4">
             <div className="max-w-md space-y-1.5">
-              <h2 className="text-base font-semibold text-[var(--ps-text)]">No Open Document Active</h2>
+              <h2 className="text-base font-semibold text-[var(--ps-text)]">
+                {stageDragOver ? 'Drop File to Open as New Document Tab' : 'No Open Document Active'}
+              </h2>
               <p className="text-xs text-[var(--ps-text-muted)]">
-                Create a new document tab, open an image or PSD/SHOAL file, or restore a minimized window below.
+                Drag and drop an image, PSD, SVG, or .shoal file anywhere here to open a new tab, create a document, or restore a minimized window below.
               </p>
             </div>
             <div className="flex flex-wrap items-center justify-center gap-2">
@@ -4945,7 +7301,96 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
         )}
       </div>
 
-      {/* Bottom Document Status Bar (with Live Cursor RGB/Hex Info Readout) */}
+      {/* Floating Workspace Chat Drawer anchored above Bottom Status Bar */}
+      {!hideDesktopChrome && workspaceMode === 'shared' && chatOpen && (
+        <section
+          aria-label="Workspace Chat"
+          className="fixed bottom-6 right-2 z-50 w-72 sm:w-80 h-72 rounded-lg shoal-glass border border-[var(--ps-border-subtle)] shadow-2xl flex flex-col overflow-hidden"
+        >
+          <div className="h-7 px-2.5 bg-[var(--ps-bg-app)]/95 border-b border-[var(--ps-border-subtle)] flex items-center justify-between shrink-0">
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--ps-text)]">
+              <MessageSquare className="w-3.5 h-3.5 text-[var(--ps-accent-bright)]" />
+              <span>Workspace Chat</span>
+              <span className="text-[9.5px] font-mono-num text-[var(--ps-text-muted)]">· {workspaceCode}</span>
+            </div>
+            <button
+              type="button"
+              aria-label="Close workspace chat"
+              onClick={() => setChatOpen(false)}
+              className="p-0.5 rounded hover:bg-[var(--ps-bg-control)] text-[var(--ps-text-muted)] hover:text-white cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <div ref={chatScrollRef} className="flex-1 overflow-y-auto p-2 space-y-1.5 text-[11px]">
+            {chatMessages.length === 0 ? (
+              <div className="h-full flex items-center justify-center text-center text-[10.5px] text-[var(--ps-text-muted)] px-4">
+                Send a message to collaborators in room {workspaceCode}.
+              </div>
+            ) : (
+              chatMessages.map((msg) => {
+                const isSelf = Boolean(currentUserId && msg.senderId === currentUserId);
+                return (
+                <div
+                  key={msg.id}
+                  className={`flex flex-col ${isSelf ? 'items-end' : 'items-start'}`}
+                >
+                  <div className="flex items-center gap-1.5 mb-0.5 px-1">
+                    <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: msg.senderColor }} />
+                    <span className="text-[9.5px] font-medium text-[var(--ps-text-muted)]">
+                      {isSelf ? 'You' : msg.senderName}
+                    </span>
+                    <span className="text-[9px] text-[var(--ps-text-muted)]/70 font-mono-num">
+                      {new Date(msg.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                    </span>
+                  </div>
+                  <div
+                    className={`max-w-[85%] px-2.5 py-1.5 rounded-lg leading-snug break-words ${
+                      isSelf
+                        ? 'bg-[var(--ps-accent)] text-white rounded-br-sm'
+                        : 'bg-[var(--ps-bg-control)] text-[var(--ps-text)] border border-[var(--ps-border-subtle)] rounded-bl-sm'
+                    }`}
+                  >
+                    {msg.text}
+                  </div>
+                </div>
+                );
+              })
+            )}
+          </div>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const trimmed = chatDraft.trim();
+              if (!trimmed || !onSendChat) return;
+              onSendChat(trimmed);
+              setChatDraft('');
+            }}
+            className="h-8 px-1.5 bg-[var(--ps-bg-app)]/95 border-t border-[var(--ps-border-subtle)] flex items-center gap-1 shrink-0"
+          >
+            <input
+              type="text"
+              value={chatDraft}
+              onChange={(e) => setChatDraft(e.target.value)}
+              placeholder="Message collaborators..."
+              maxLength={400}
+              className="flex-1 h-6 px-2 rounded bg-[var(--ps-bg-input)] border border-[var(--ps-border-subtle)] text-[11px] text-[var(--ps-text)] focus:outline-none focus:border-[var(--ps-accent)]"
+            />
+            <button
+              type="submit"
+              aria-label="Send message"
+              disabled={!chatDraft.trim()}
+              className="h-6 px-2 rounded bg-[var(--ps-accent)] hover:bg-[var(--ps-accent-bright)] disabled:opacity-40 text-white flex items-center justify-center cursor-pointer"
+            >
+              <Send className="w-3 h-3" />
+            </button>
+          </form>
+        </section>
+      )}
+
+      {/* Bottom Document Status Bar (with Live Cursor RGB/Hex Info Readout & Shared Chat Toggle) */}
       {!hideDesktopChrome && showStatusBar && (
         <footer className="h-5 mb-12 md:mb-0 bg-[var(--ps-bg-app)] border-t border-[var(--ps-border)] flex items-center justify-between px-2 text-[10px] text-[var(--ps-text-muted)] shrink-0 z-20">
           <div className="flex items-center gap-3 min-w-0">
@@ -4986,17 +7431,37 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
             </span>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2.5 shrink-0">
             {autoSaveStatus && (
               <span className="hidden md:inline text-[10px] text-emerald-400/90 whitespace-nowrap">
                 {autoSaveStatus}
               </span>
             )}
             {workspaceMode === 'shared' && (
-              <span className="flex items-center gap-1 text-[var(--ps-accent-bright)] whitespace-nowrap">
-                <Users className="w-3 h-3" />
-                <span className="font-mono-num">{remotePeers.length + 1} in {workspaceCode}</span>
-              </span>
+              <>
+                <span className="flex items-center gap-1 text-[var(--ps-accent-bright)] whitespace-nowrap">
+                  <Users className="w-3 h-3" />
+                  <span className="font-mono-num">{remotePeers.length + 1} in {workspaceCode}</span>
+                </span>
+                <button
+                  type="button"
+                  data-collab-target="status:chat"
+                  onClick={() => setChatOpen((o) => !o)}
+                  className={`flex items-center gap-1 px-1.5 h-4 rounded text-[10px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                    chatOpen
+                      ? 'bg-[var(--ps-accent)] text-white'
+                      : 'bg-[var(--ps-bg-control)] hover:bg-[var(--ps-bg-hover)] text-[var(--ps-text)] border border-[var(--ps-border-subtle)]'
+                  }`}
+                >
+                  <MessageSquare className="w-2.5 h-2.5" />
+                  <span>Chat</span>
+                  {unreadChatCount > 0 && (
+                    <span className="px-1 rounded-full bg-rose-500 text-white text-[9px] font-mono-num leading-tight">
+                      {unreadChatCount > 99 ? '99+' : unreadChatCount}
+                    </span>
+                  )}
+                </button>
+              </>
             )}
             <span className="flex items-center gap-1 whitespace-nowrap">
               {isOnline ? (
